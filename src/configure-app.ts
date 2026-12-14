@@ -19,6 +19,12 @@ import { createLogger } from './common/services/logger.service';
 import { ShutdownService } from './common/services/shutdown.service';
 import { sharedConnectionHeld } from './common/utils/shared-connection';
 import { injectDashboardCspNonce } from './config/dashboard-csp';
+import {
+  renderCustomerPortalHtml,
+  renderLandingHtml,
+  renderSignupHtml,
+  renderVerifyEmailHtml,
+} from './saas/saas-pages';
 import { resolveCorsPolicy, isUpgradeInsecureRequestsEnabled, resolveBodyLimit } from './config/bootstrap-security';
 import { resolveRequestTimeoutMs } from './config/http-timeouts';
 import { parseTrustedProxies, resolveClientIp } from './common/utils/ip';
@@ -139,6 +145,35 @@ export function configureApp(app: INestApplication, options: ConfigureAppOptions
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
+
+  // Public SaaS pages (Landing /, Signup /signup, Email Verify /verify-email, Customer Portal /portal).
+  // Operator dashboard routes (/login, /sessions, /chats, /api-keys, etc.) fall through to SPA below.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET') return next();
+    const p = req.path.toLowerCase();
+    const nonce = (res.locals.cspNonce as string) || '';
+    if (p === '/') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(renderLandingHtml(nonce));
+      return;
+    }
+    if (p === '/signup') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(renderSignupHtml(nonce));
+      return;
+    }
+    if (p === '/verify-email') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(renderVerifyEmailHtml(nonce));
+      return;
+    }
+    if (p === '/portal') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(renderCustomerPortalHtml(nonce));
+      return;
+    }
+    return next();
+  });
 
   // Serve SPA documents dynamically so the nonce embedded in this exact document matches its CSP
   // response header. A shared cookie is deliberately avoided: a second dashboard tab could overwrite

@@ -7,7 +7,10 @@ import { SaasPlanVersion } from './entities/saas-plan-version.entity';
 import { SaasSubscription } from './entities/saas-subscription.entity';
 import { SaasPaymentOrder } from './entities/saas-payment-order.entity';
 import { SaasDeviceUsageMonthly } from './entities/saas-device-usage.entity';
+import { Session } from '../modules/session/entities/session.entity';
 import { SaasService } from './saas.service';
+import { SaasAuthService } from './saas-auth.service';
+import { SaasPublicController } from './saas-public.controller';
 
 @Module({
   imports: [
@@ -20,11 +23,13 @@ import { SaasService } from './saas.service';
         SaasSubscription,
         SaasPaymentOrder,
         SaasDeviceUsageMonthly,
+        Session,
       ],
       'data',
     ),
   ],
-  providers: [SaasService],
-  exports: [SaasService, TypeOrmModule],
+  controllers: [SaasPublicController],
+  providers: [SaasService, SaasAuthService],
+  exports: [SaasService, SaasAuthService, TypeOrmModule],
 })
 export class SaasModule {}
