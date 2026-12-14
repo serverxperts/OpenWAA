@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BufferJSON } from '@whiskeysockets/baileys';
-import { type BaileysAuthLib, useAtomicMultiFileAuthState } from './baileys-auth-store';
+import { type BaileysAuthLib, drainAuthFolder, useAtomicMultiFileAuthState } from './baileys-auth-store';
 
 describe('useAtomicMultiFileAuthState', () => {
   let dir: string;
@@ -185,6 +185,163 @@ describe('useAtomicMultiFileAuthState', () => {
 
     expect(await state.keys.get('pre-key', ['1'])).toEqual({ '1': null });
     expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('close() drains in-flight writes and fences queued and subsequent writes so dead creds cannot resurrect after restart', async () => {
+    const first = await load();
+    Object.assign(first.state.creds, { stale: 1 });
+
+    // Hold the first atomic rename so a second saveCreds queues behind it.
+    const realRename = fs.promises.rename.bind(fs.promises);
+    let releaseFirstRename!: () => void;
+    let firstRenameReached!: () => void;
+    const reached = new Promise<void>(resolve => {
+      firstRenameReached = resolve;
+    });
+    const renameSpy = jest.spyOn(fs.promises, 'rename').mockImplementationOnce(async (from, to) => {
+      firstRenameReached();
+      await new Promise<void>(resolve => {
+        releaseFirstRename = resolve;
+      });
+      return realRename(from, to);
+    });
+
+    const write1 = first.saveCreds();
+    await reached;
+
+    // Queue a second creds write behind write1, then call close() before write1 finishes.
+    Object.assign(first.state.creds, { stale: 2 });
+    const write2 = first.saveCreds();
+    let closeSettled = false;
+    const closing = first.close().then(() => {
+      closeSettled = true;
+    });
+
+    // close() must wait for the already-in-flight write1 before resolving.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(closeSettled).toBe(false);
+
+    releaseFirstRename();
+    await Promise.all([write1, write2, closing]);
+    expect(closeSettled).toBe(true);
+    // write2 was fenced and never invoked rename or created a second file.
+    expect(renameSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf-8'))).toEqual({ fresh: true, stale: 1 });
+    expect(leftovers()).toEqual([]);
+
+    // Wipe the auth folder and immediately restart a fresh session in the same folder.
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    const restarted = await load();
+    expect(restarted.state.creds).toEqual({ fresh: true });
+    expect(initAuthCreds).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(path.join(dir, 'creds.json'))).toBe(false);
+
+    // Late writes or key mutations from the closed instance must be no-ops and never touch the fresh folder.
+    await first.saveCreds();
+    await first.state.keys.set({ session: { '123@s.whatsapp.net': Buffer.from('stale') } });
+    await first.state.keys.set({ session: { '123@s.whatsapp.net': null } });
+    expect(fs.existsSync(path.join(dir, 'creds.json'))).toBe(false);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('drainAuthFolder waits only for in-flight operations under the target folder and not sibling prefixes', async () => {
+    const siblingDir = `${dir}2`;
+    try {
+      const targetAuth = await load();
+      const siblingAuth = await useAtomicMultiFileAuthState(siblingDir, lib, logger);
+
+      const realRename = fs.promises.rename.bind(fs.promises);
+      let releaseTarget!: () => void;
+      let releaseSibling!: () => void;
+      let targetReached!: () => void;
+      let siblingReached!: () => void;
+      const targetAtRename = new Promise<void>(resolve => {
+        targetReached = resolve;
+      });
+      const siblingAtRename = new Promise<void>(resolve => {
+        siblingReached = resolve;
+      });
+
+      jest.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+        const dest = String(to);
+        if (dest.startsWith(siblingDir)) {
+          siblingReached();
+          await new Promise<void>(resolve => {
+            releaseSibling = resolve;
+          });
+        } else if (dest.startsWith(dir)) {
+          targetReached();
+          await new Promise<void>(resolve => {
+            releaseTarget = resolve;
+          });
+        }
+        return realRename(from, to);
+      });
+
+      const targetSave = targetAuth.saveCreds();
+      const siblingSave = siblingAuth.saveCreds();
+      await Promise.all([targetAtRename, siblingAtRename]);
+
+      let drained = false;
+      const draining = drainAuthFolder(dir).then(() => {
+        drained = true;
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(drained).toBe(false);
+
+      // Releasing only the target folder lets drainAuthFolder(dir) finish even while siblingDir is still busy.
+      releaseTarget();
+      await Promise.all([targetSave, draining]);
+      expect(drained).toBe(true);
+
+      releaseSibling();
+      await siblingSave;
+    } finally {
+      fs.rmSync(siblingDir, { recursive: true, force: true });
+    }
+  });
+
+  it('stores, reads, lists, and deletes message-secret keys and handles prefix collisions in listIds', async () => {
+    const { state, close } = await load();
+    const secretA = { secret: Buffer.from([1, 2, 3, 4]), ts: 1_700_000_000 };
+    const secretB = { secret: Buffer.from([5, 6, 7, 8]), ts: 1_700_000_100 };
+
+    await state.keys.set({
+      'message-secret': { chatA_senderA_msg1: secretA, chatB_senderB_msg2: secretB },
+      'sender-key': { '120363000-123@g.us::5511999.0': new Uint8Array([9]) },
+      'sender-key-memory': { '120363000-123@g.us': { '5511999.0': true } },
+      'app-state-sync-key': { 'ab/cd': { keyData: Buffer.from([7]) } },
+      tctoken: { __index: { token: Buffer.from([1]) } },
+    });
+    // Leftover temp files must not be yielded by listIds.
+    fs.writeFileSync(path.join(dir, 'message-secret-stale.json.tmp'), '{}');
+
+    const collect = async <T>(gen: AsyncIterable<T>): Promise<T[]> => {
+      const out: T[] = [];
+      for await (const item of gen) out.push(item);
+      return out;
+    };
+
+    expect((await collect(state.keys.listIds!('message-secret'))).sort()).toEqual([
+      'chatA_senderA_msg1',
+      'chatB_senderB_msg2',
+    ]);
+    expect(await collect(state.keys.listIds!('sender-key'))).toEqual(['120363000-123@g.us::5511999.0']);
+    expect(await collect(state.keys.listIds!('sender-key-memory'))).toEqual(['120363000-123@g.us']);
+    expect(await collect(state.keys.listIds!('app-state-sync-key'))).toEqual(['ab/cd']);
+    expect(await collect(state.keys.listIds!('tctoken'))).toEqual(['__index']);
+
+    const secrets = await state.keys.get('message-secret', ['chatA_senderA_msg1']);
+    expect(secrets['chatA_senderA_msg1']).toEqual(secretA);
+
+    const listedSyncKeys = await collect(state.keys.list!('app-state-sync-key'));
+    expect(listedSyncKeys).toEqual([['ab/cd', { revived: { keyData: Buffer.from([7]) } }]]);
+
+    await state.keys.set({ 'message-secret': { chatA_senderA_msg1: null } });
+    expect(await collect(state.keys.listIds!('message-secret'))).toEqual(['chatB_senderB_msg2']);
+
+    await close();
+    expect(await collect(state.keys.listIds!('message-secret'))).toEqual([]);
   });
 });
 

@@ -508,7 +508,9 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
       change?: Record<string, unknown> | null;
       lost?: 'kept' | 'taken';
       changeOwed: boolean;
+      changeVersion: number;
       releaseOwed: boolean;
+      releaseVersion: number;
     }
   >();
   private jobMarkRenewal?: ReturnType<typeof setInterval>;
@@ -527,9 +529,19 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
       message?: string;
     },
   ): void {
-    const entry = this.jobMarks.get(deliveryId) ?? { held: false, edit: false, changeOwed: false, releaseOwed: false };
+    const entry = this.jobMarks.get(deliveryId) ?? {
+      held: false,
+      edit: false,
+      changeOwed: false,
+      changeVersion: 0,
+      releaseOwed: false,
+      releaseVersion: 0,
+    };
     if (mark.held !== undefined) {
-      if (entry.held && !mark.held) entry.releaseOwed = true;
+      if (entry.held && !mark.held) {
+        entry.releaseOwed = true;
+        entry.releaseVersion++;
+      }
       entry.held = mark.held;
     }
     if (mark.edit !== undefined) entry.edit = mark.edit;
@@ -537,10 +549,12 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
     if ('change' in mark) {
       entry.change = mark.change;
       entry.changeOwed = true;
+      entry.changeVersion++;
     }
     if (mark.lost) {
       entry.lost = mark.lost;
       entry.changeOwed = true;
+      entry.changeVersion++;
     }
     this.jobMarks.set(deliveryId, entry);
     if (!this.jobMarkRenewal) {
@@ -561,53 +575,63 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
       this.markJobsAgain = true;
       return this.markingJobs;
     }
-    this.markingJobs = (async () => {
-      do {
-        this.markJobsAgain = false;
-        for (const [deliveryId, entry] of [...this.jobMarks]) {
-          if (!entry.held && !entry.changeOwed && !entry.releaseOwed) {
-            this.jobMarks.delete(deliveryId);
-            continue;
-          }
-          try {
-            const queue = this.webhookQueue!;
-            await producerReady(queue);
-            const redis = await queue.getBackend().client;
-            const lease = jobHoldKey(queue, deliveryId);
-            const job = await queue.getJob(deliveryId);
-            const state = job ? await job.getState() : undefined;
-            if (!job || state === 'completed' || state === 'failed') {
-              if (entry.held || entry.releaseOwed) await redis.del(lease);
+    let finished = false;
+    const run = (async () => {
+      try {
+        do {
+          this.markJobsAgain = false;
+          for (const [deliveryId, entry] of [...this.jobMarks]) {
+            if (!entry.held && !entry.changeOwed && !entry.releaseOwed) {
               this.jobMarks.delete(deliveryId);
               continue;
             }
-            if (entry.changeOwed) {
-              await job.updateData({
-                ...job.data,
-                ...('change' in entry ? { unwrittenChange: entry.change } : {}),
-                ...(entry.lost ? { unwrittenLost: entry.lost } : {}),
-              });
-              entry.changeOwed = false;
+            try {
+              const queue = this.webhookQueue!;
+              await producerReady(queue);
+              const redis = await queue.getBackend().client;
+              const lease = jobHoldKey(queue, deliveryId);
+              const job = await queue.getJob(deliveryId);
+              const state = job ? await job.getState() : undefined;
+              if (!job || state === 'completed' || state === 'failed') {
+                if (entry.held || entry.releaseOwed) await redis.del(lease);
+                this.jobMarks.delete(deliveryId);
+                continue;
+              }
+              if (entry.changeOwed) {
+                const changeVersion = entry.changeVersion;
+                const patch = {
+                  ...('change' in entry ? { unwrittenChange: entry.change } : {}),
+                  ...(entry.lost ? { unwrittenLost: entry.lost } : {}),
+                };
+                await job.updateData({
+                  ...job.data,
+                  ...patch,
+                });
+                if (entry.changeVersion === changeVersion) entry.changeOwed = false;
+              }
+              if (entry.held) await redis.set(lease, '1', { PX: JOB_HOLD_LEASE_MS });
+              else if (entry.releaseOwed) {
+                const releaseVersion = entry.releaseVersion;
+                await redis.del(lease);
+                if (entry.releaseVersion === releaseVersion) entry.releaseOwed = false;
+              }
+              if (!entry.held && !entry.changeOwed && !entry.releaseOwed) this.jobMarks.delete(deliveryId);
+            } catch (error) {
+              this.warnJobMark(deliveryId, error);
             }
-            if (entry.held) await redis.set(lease, '1', { PX: JOB_HOLD_LEASE_MS });
-            else if (entry.releaseOwed) {
-              await redis.del(lease);
-              entry.releaseOwed = false;
-            }
-            if (!entry.held && !entry.changeOwed && !entry.releaseOwed) this.jobMarks.delete(deliveryId);
-          } catch (error) {
-            this.warnJobMark(deliveryId, error);
           }
+        } while (this.markJobsAgain);
+      } finally {
+        finished = true;
+        this.markingJobs = undefined;
+        if (this.jobMarks.size === 0) {
+          clearInterval(this.jobMarkRenewal);
+          this.jobMarkRenewal = undefined;
         }
-      } while (this.markJobsAgain);
-    })().finally(() => {
-      this.markingJobs = undefined;
-      if (this.jobMarks.size === 0) {
-        clearInterval(this.jobMarkRenewal);
-        this.jobMarkRenewal = undefined;
       }
-    });
-    return this.markingJobs;
+    })();
+    if (!finished) this.markingJobs = run;
+    return run;
   }
 
   private warnJobMark(deliveryId: string, error: unknown): void {
@@ -938,20 +962,47 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
     if (typeof this.outbox.openBatch === 'function') {
       const inserted = await this.outbox.openBatch(rows, manager);
       const insertedKeys = new Set((inserted ?? []).map(row => `${row.webhookId}\u0000${row.idempotencyKey}`));
-      const opened = prepared.filter(item => {
+      const opened: PreparedWebhookDelivery[] = [];
+      const skipped: PreparedWebhookDelivery[] = [];
+      for (const item of prepared) {
         const key = `${item.webhook.id}\u0000${item.idempotencyKey}`;
-        if (!insertedKeys.has(key)) return false;
-        insertedKeys.delete(key);
-        return true;
-      });
+        if (insertedKeys.has(key)) {
+          insertedKeys.delete(key);
+          opened.push(item);
+        } else {
+          skipped.push(item);
+        }
+      }
       // A row this dispatch did not write holds whatever its writer put there: a check before a send cannot read a
       // change from it, only that it was closed.
-      for (const item of prepared) if (!opened.includes(item)) item.storedHash = null;
+      for (const item of skipped) item.storedHash = null;
       // No row could be written: the deliveries keep their copy in memory, which a change of the message still reaches.
       if (inserted === null) {
         this.outbox.holdUnwritten(rows);
         for (const item of prepared) item.storedHash = undefined;
         return null;
+      }
+      // Cross-event collision (e.g. Note-to-Self where message.received already owns the DB outbox row when
+      // message.sent arrives under the shared idempotency key): hold the secondary event's copy in memory so
+      // revocations, redactions, and edits reach both deliveries and BullMQ jobs carry `unwritten`.
+      if (skipped.length > 0 && typeof this.outbox.findCrossEventConflicts === 'function') {
+        const skippedMessageRows = skipped
+          .filter(item => MESSAGE_DELIVERY_EVENTS.includes(item.event))
+          .map(item => item.outboxRow);
+        if (skippedMessageRows.length > 0) {
+          const conflicting = await this.outbox.findCrossEventConflicts(skippedMessageRows, manager);
+          if (conflicting.length > 0) {
+            this.outbox.holdUnwritten(conflicting);
+            const conflictKeys = new Set(
+              conflicting.map(row => `${row.webhookId}\u0000${row.idempotencyKey}\u0000${row.event}`),
+            );
+            for (const item of skipped) {
+              if (conflictKeys.has(`${item.webhook.id}\u0000${item.idempotencyKey}\u0000${item.event}`)) {
+                item.storedHash = undefined;
+              }
+            }
+          }
+        }
       }
       return opened;
     }
@@ -1014,7 +1065,15 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
 
     const removed: PreparedWebhookDelivery[] = [];
     for (const [key, prev] of committedByKey) {
-      if (!freshByKey.has(key) && isOwned(prev)) removed.push(prev);
+      if (!freshByKey.has(key)) {
+        if (isOwned(prev)) removed.push(prev);
+        else if (
+          this.outbox.hasUnwritten(prev.webhook.id, prev.idempotencyKey, prev.event) &&
+          typeof this.outbox.forgetUnwritten === 'function'
+        ) {
+          this.outbox.forgetUnwritten(prev.webhook.id, prev.idempotencyKey, prev.event);
+        }
+      }
     }
     const updated: PreparedWebhookDelivery[] = [];
     const added: PreparedWebhookDelivery[] = [];
@@ -1063,10 +1122,23 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
     owned: boolean,
   ): Promise<void> {
     if (!owned) {
-      item.storedHash = null;
+      if (
+        this.outbox.hasUnwritten(item.webhook.id, item.idempotencyKey, item.event) &&
+        typeof this.outbox.holdUnwritten === 'function'
+      ) {
+        this.outbox.holdUnwritten([item.outboxRow]);
+        item.storedHash = undefined;
+      } else {
+        item.storedHash = null;
+      }
       return;
     }
-    const rewritten = await this.outbox.updatePendingPayload(item.webhook.id, item.idempotencyKey, item.baseData);
+    const rewritten = await this.outbox.updatePendingPayload(
+      item.webhook.id,
+      item.idempotencyKey,
+      item.baseData,
+      item.event,
+    );
     item.storedHash = rewritten ? undefined : prev.storedHash === undefined ? dataHash(prev.baseData) : prev.storedHash;
   }
 
@@ -1283,10 +1355,16 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
     // retains settled rows for 7 days, Note-to-Self message.received/message.sent share one key, and
     // recurring events (session.qr, message.ack, call.*, poll.vote) legitimately repeat within that window.
     const opened = await this.openPrepared(prepared);
-    // No outbox row could be written: the delivery still goes out now, and one that then leaves no durable record of
-    // its failure either is kept for its webhook, under the same key, until the database answers.
-    if (opened === null && kept) {
+    // No outbox row could be written (DB error, or cross-event Note-to-Self collision held in memory):
+    // the delivery still goes out now, and one that then leaves no durable record of its failure either
+    // is kept for its webhook, under the same key, until the database answers.
+    if (kept) {
+      const openedSet = opened ? new Set(opened) : null;
       for (const item of prepared) {
+        const isUnwritten =
+          openedSet === null ||
+          (!openedSet.has(item) && this.outbox.hasUnwritten(item.webhook.id, item.idempotencyKey, item.event));
+        if (!isUnwritten) continue;
         item.onUnrecorded = () => {
           // As a change of the message left it; nothing once it was taken back.
           const copy = this.outbox.unwrittenCopy(item.webhook.id, item.idempotencyKey, item.event);
@@ -1632,7 +1710,7 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
       };
 
       await producerReady(this.webhookQueue!);
-      await this.outbox.markQueued(webhook.id, idempotencyKey, deliveryId);
+      await this.outbox.markQueued(webhook.id, idempotencyKey, deliveryId, event);
       markedQueued = true;
       await this.webhookQueue!.add(`webhook-${webhook.id}`, jobData, {
         // jobId = deliveryId makes this add() idempotent within BullMQ (same precedent as the ingress
@@ -1671,7 +1749,7 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
         action: 'webhook_queued',
       });
     } catch (error) {
-      if (markedQueued) await this.outbox.markPending(webhook.id, idempotencyKey, deliveryId);
+      if (markedQueued) await this.outbox.markPending(webhook.id, idempotencyKey, deliveryId, event);
       // A replay or dispatch whose owner stopped while the add was out (it can wait for a first
       // connect, or on a stalled Redis) must not POST or run hooks after the drain: the caller
       // keeps the outbox row pending for the next start.
@@ -1965,8 +2043,8 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
                   changed !== null &&
                   this.isMessageHeld(idempotencyKey, webhook.id, { ...ctx, data: ctx.baseData })
                 ) {
-                  const delay = this.configService.get<number>('webhook.retryDelay', 5000);
-                  await yieldSlot(() => setTimeout(delay, undefined, { signal: this.shutdownAbort.signal }));
+                  const holdDelay = this.holdWaitDelayMs(this.configService.get<number>('webhook.retryDelay', 5000));
+                  await yieldSlot(() => setTimeout(holdDelay, undefined, { signal: this.shutdownAbort.signal }));
                   changed = await this.messageChange(webhook.id, idempotencyKey, ctx);
                 }
                 if (changed === null) {
@@ -2205,6 +2283,11 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Floor, 32-bit timer ceiling, and finiteness guard for hold-wait loops so invalid or huge values never tight-spin. */
+  private holdWaitDelayMs(rawDelay: number): number {
+    return Number.isFinite(rawDelay) && rawDelay > 0 ? Math.min(2_147_483_647, Math.max(1000, rawDelay)) : 1000;
+  }
+
   private logSkippedRetracted(webhookId: string, event: string, deliveryId: string, idempotencyKey: string): void {
     this.logger.warn('Skipping webhook delivery: its outbox row was closed (message taken back or delivered)', {
       webhookId,
@@ -2262,7 +2345,9 @@ export class WebhookDeliveryService implements OnModuleInit, OnModuleDestroy {
         ) {
           // A change of the message kept on this node may still withdraw or rewrite this copy. Not an attempt: the
           // backoff that came before this one again, then the same check.
-          await yieldSlot(() => setTimeout(delay * 2 ** (attempt - 2), undefined, { signal: backoffSignal }));
+          const holdBase = this.holdWaitDelayMs(delay);
+          const holdDelay = Math.min(2_147_483_647, holdBase * 2 ** Math.min(attempt - 2, 6));
+          await yieldSlot(() => setTimeout(holdDelay, undefined, { signal: backoffSignal }));
           attempt--;
           continue;
         }

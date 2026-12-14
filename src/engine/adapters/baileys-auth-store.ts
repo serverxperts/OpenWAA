@@ -14,14 +14,38 @@ export type BaileysAuthLib = Pick<typeof BaileysLib, 'initAuthCreds' | 'BufferJS
  */
 const fileChains = new Map<string, Promise<unknown>>();
 
+function isInsideFolder(file: string, folder: string): boolean {
+  const rel = path.relative(path.resolve(folder), path.resolve(file));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
 function serialized<T>(file: string, task: () => Promise<T>): Promise<T> {
-  const run = (fileChains.get(file) ?? Promise.resolve()).then(task);
-  const tail = run.catch(() => undefined);
-  fileChains.set(file, tail);
-  void tail.then(() => {
-    if (fileChains.get(file) === tail) fileChains.delete(file);
-  });
+  const key = path.resolve(file);
+  const run = (fileChains.get(key) ?? Promise.resolve()).then(task);
+  const tail = run.then(
+    () => {
+      if (fileChains.get(key) === tail) fileChains.delete(key);
+    },
+    () => {
+      if (fileChains.get(key) === tail) fileChains.delete(key);
+    },
+  );
+  fileChains.set(key, tail);
   return run;
+}
+
+/**
+ * Wait for every currently queued auth-file operation under `folder` to settle before wiping the directory.
+ */
+export async function drainAuthFolder(folder: string): Promise<void> {
+  for (;;) {
+    const pending: Promise<unknown>[] = [];
+    for (const [file, chain] of fileChains) {
+      if (isInsideFolder(file, folder)) pending.push(chain);
+    }
+    if (pending.length === 0) return;
+    await Promise.allSettled(pending);
+  }
 }
 
 /**
@@ -47,6 +71,23 @@ async function writeFileAtomic(file: string, data: string): Promise<void> {
 
 const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException)?.code === 'ENOENT';
 
+/** Record types whose name is a prefix of another type's name (`${type}-${id}.json`). */
+const TYPES_WITH_PREFIX_COLLISIONS: readonly string[] = ['sender-key', 'sender-key-memory'];
+
+const fixFileName = (file: string): string => file.replace(/[/\\]/g, '__').replace(/:/g, '-');
+
+/**
+ * Reverse {@link fixFileName} for the two key types whose ids contain mangled characters,
+ * matching Baileys' `useMultiFileAuthState`: `sender-key` uses `::` (`--`) and
+ * `app-state-sync-key` uses base64 `/` (`__`). All other types (`message-secret`, `session`,
+ * `tctoken` including `__index`, etc.) are returned unchanged.
+ */
+function decodeIdForType(type: string, encodedId: string): string {
+  if (type === 'sender-key') return encodedId.replace(/--/g, '::');
+  if (type === 'app-state-sync-key') return encodedId.replace(/__/g, '/');
+  return encodedId;
+}
+
 /**
  * Baileys' multi-file auth state (same folder layout and file names as its useMultiFileAuthState,
  * so existing auth dirs load unchanged) with two differences: every write is atomic, and a
@@ -58,33 +99,58 @@ export async function useAtomicMultiFileAuthState(
   folder: string,
   lib: BaileysAuthLib,
   logger: Pick<ReturnType<typeof createLogger>, 'warn' | 'error'>,
-): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void> }> {
+): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void>; close: () => Promise<void> }> {
   const { BufferJSON, proto, initAuthCreds } = lib;
   // A backslash separates path parts on Windows, as a slash does everywhere.
-  const filePath = (file: string): string => path.join(folder, file.replace(/[/\\]/g, '__').replace(/:/g, '-'));
+  const filePath = (file: string): string => path.join(folder, fixFileName(file));
+  let closed = false;
+  const inFlight = new Set<Promise<unknown>>();
+  const track = <T>(work: Promise<T>): Promise<T> => {
+    const settled = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    inFlight.add(settled);
+    void settled.then(() => inFlight.delete(settled));
+    return work;
+  };
 
   const writeData = (data: unknown, file: string): Promise<void> => {
+    if (closed) return Promise.resolve();
     const target = filePath(file);
     const json = JSON.stringify(data, BufferJSON.replacer);
-    return serialized(target, () => writeFileAtomic(target, json));
+    return track(serialized(target, () => (closed ? Promise.resolve() : writeFileAtomic(target, json))));
   };
 
   const readKey = (file: string): Promise<unknown> => {
+    if (closed) return Promise.resolve(null);
     const target = filePath(file);
-    return serialized(target, async () => {
-      try {
-        return JSON.parse(await fsp.readFile(target, 'utf-8'), BufferJSON.reviver) as unknown;
-      } catch (err) {
-        // A missing or unreadable key reads as absent, as in Baileys: the Signal session renegotiates.
-        if (!isMissing(err)) logger.warn('Unreadable Baileys key file ignored', { file: target });
-        return null;
-      }
-    });
+    return track(
+      serialized(target, async () => {
+        if (closed) return null;
+        try {
+          return JSON.parse(await fsp.readFile(target, 'utf-8'), BufferJSON.reviver) as unknown;
+        } catch (err) {
+          // A missing or unreadable key reads as absent, as in Baileys: the Signal session renegotiates.
+          if (!isMissing(err)) logger.warn('Unreadable Baileys key file ignored', { file: target });
+          return null;
+        }
+      }),
+    );
   };
 
   const removeData = (file: string): Promise<void> => {
+    if (closed) return Promise.resolve();
     const target = filePath(file);
-    return serialized(target, () => fsp.rm(target, { force: true }).catch(() => undefined));
+    return track(
+      serialized(target, () => (closed ? Promise.resolve() : fsp.rm(target, { force: true }).catch(() => undefined))),
+    );
+  };
+
+  const close = async (): Promise<void> => {
+    closed = true;
+    await Promise.allSettled([...inFlight]);
+    await drainAuthFolder(folder);
   };
 
   const folderInfo = await fsp.stat(folder).catch(() => undefined);
@@ -126,6 +192,28 @@ export async function useAtomicMultiFileAuthState(
     return initAuthCreds();
   });
 
+  async function* iterateType(type: keyof SignalDataTypeMap): AsyncGenerator<{ id: string; filename: string }> {
+    if (closed) return;
+    let entries: string[];
+    try {
+      entries = await track(fsp.readdir(folder));
+    } catch (err) {
+      if (isMissing(err)) return;
+      throw err;
+    }
+    const prefix = `${fixFileName(String(type))}-`;
+    const longerPrefixes = TYPES_WITH_PREFIX_COLLISIONS.filter(
+      other => other !== type && other.startsWith(`${String(type)}-`),
+    ).map(other => `${fixFileName(other)}-`);
+    for (const filename of entries) {
+      if (closed) return;
+      if (!filename.startsWith(prefix) || !filename.endsWith('.json')) continue;
+      if (longerPrefixes.some(p => filename.startsWith(p))) continue;
+      const encodedId = filename.slice(prefix.length, -'.json'.length);
+      yield { id: decodeIdForType(String(type), encodedId), filename };
+    }
+  }
+
   return {
     state: {
       creds,
@@ -155,8 +243,25 @@ export async function useAtomicMultiFileAuthState(
           }
           await Promise.all(tasks);
         },
+        listIds: async function* (type) {
+          for await (const entry of iterateType(type)) {
+            yield entry.id;
+          }
+        },
+        list: async function* <T extends keyof SignalDataTypeMap>(type: T) {
+          for await (const entry of iterateType(type)) {
+            let value = await readKey(entry.filename);
+            if (type === 'app-state-sync-key' && value) {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value);
+            }
+            if (value !== null && value !== undefined) {
+              yield [entry.id, value as SignalDataTypeMap[T]];
+            }
+          }
+        },
       },
     },
     saveCreds: () => writeData(creds, 'creds.json'),
+    close,
   };
 }

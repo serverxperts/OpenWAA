@@ -21,7 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { getQueueToken } from '@nestjs/bullmq';
-import { FindOperator, Repository } from 'typeorm';
+import { DataSource, FindOperator, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { fetch as undiciFetch } from 'undici';
@@ -29,6 +29,7 @@ import { WebhookDeliveryService, WebhookPayload, WebhookJobData } from './webhoo
 import { WebhookOutboxService } from './webhook-outbox.service';
 import { dataHash } from './utils/deliver-once';
 import { Webhook } from './entities/webhook.entity';
+import { WebhookOutboxEvent } from './entities/webhook-outbox-event.entity';
 import { WebhookDeliveryFailure } from './entities/webhook-delivery-failure.entity';
 import { Session } from '../session/entities/session.entity';
 import { WebhookFilters } from './filters/filter-types';
@@ -1660,7 +1661,12 @@ describe('WebhookDeliveryService', () => {
       const [, , opts] = webhookQueue.add.mock.calls[0] as [string, WebhookJobData, { jobId: string }];
       expect(mockFetch).not.toHaveBeenCalled();
       expect(outboxService.markPending).toHaveBeenCalledTimes(1);
-      expect(outboxService.markPending).toHaveBeenCalledWith(webhook.id, expect.any(String), opts.jobId);
+      expect(outboxService.markPending).toHaveBeenCalledWith(
+        webhook.id,
+        expect.any(String),
+        opts.jobId,
+        'message.received',
+      );
       expect(outboxService.close).not.toHaveBeenCalled();
       expect(failureRepository.insert).toHaveBeenCalledWith(
         expect.objectContaining({ webhookId: webhook.id, attempts: 0 }),
@@ -2218,6 +2224,64 @@ describe('WebhookDeliveryService', () => {
         await service.onModuleDestroy();
       });
 
+      it('does not lose a concurrent revoke that arrives while an earlier updateData is in flight', async () => {
+        const service = await buildQueueService(queueOn);
+        const changed = listener();
+        let resolveFirst!: () => void;
+        job.updateData.mockImplementationOnce((next: Record<string, unknown>) => {
+          job.data = next;
+          return new Promise<void>(resolve => {
+            resolveFirst = resolve;
+          });
+        });
+
+        changed('d', { id: 'M-1', body: 'edited-1' });
+        await jest.advanceTimersByTimeAsync(0);
+        // Revoke arrives while the first updateData call is still pending in Redis.
+        changed('d', null);
+        resolveFirst();
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(written()).toEqual([
+          expect.objectContaining({ unwrittenChange: { id: 'M-1', body: 'edited-1' } }),
+          expect.objectContaining({ unwrittenChange: null }),
+        ]);
+        await service.onModuleDestroy();
+      });
+
+      it('does not drop a mark scheduled in the microtask immediately after writeJobMarks finishes a pass', async () => {
+        const service = await buildQueueService(queueOn);
+        const changed = listener();
+        const internals = service as unknown as {
+          writeJobMarks: () => Promise<void>;
+          markingJobs?: Promise<void>;
+        };
+
+        // First mark completes a write pass; immediately in its .then() microtask, schedule a second mark.
+        // Without clearing markingJobs inside the async IIFE finally block, this microtask would see
+        // markingJobs still defined and set markJobsAgain on a loop that already exited.
+        changed('d', { id: 'M-1', body: 'first' });
+        const firstPass = internals.markingJobs;
+        expect(firstPass).toBeDefined();
+        let secondScheduled = false;
+        void firstPass!.then(() => {
+          secondScheduled = true;
+          changed('d', null);
+        });
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(secondScheduled).toBe(true);
+        expect(written()).toEqual([
+          expect.objectContaining({ unwrittenChange: { id: 'M-1', body: 'first' } }),
+          expect.objectContaining({ unwrittenChange: null }),
+        ]);
+
+        // Synchronous exit on an empty map leaves markingJobs cleared so later passes still start.
+        await expect(internals.writeJobMarks()).resolves.toBeUndefined();
+        expect(internals.markingJobs).toBeUndefined();
+        await service.onModuleDestroy();
+      });
+
       it('holds the job while a change of the message is kept, renewing the lease, and lets it go after', async () => {
         const service = await buildQueueService(queueOn);
 
@@ -2673,7 +2737,7 @@ describe('WebhookDeliveryService', () => {
       // row holds: left on the old one it finds no job and enqueues the event again.
       const [, , opts] = (webhookQueue.add as jest.Mock).mock.calls[0] as [string, WebhookJobData, { jobId: string }];
       expect(outboxService.markQueued).toHaveBeenCalledTimes(1);
-      expect(outboxService.markQueued).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId);
+      expect(outboxService.markQueued).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId, 'message.received');
     });
 
     it('marks the outbox row queued after producerReady and before webhookQueue.add', async () => {
@@ -2718,9 +2782,9 @@ describe('WebhookDeliveryService', () => {
 
       const [, , opts] = webhookQueue.add.mock.calls[0] as [string, WebhookJobData, { jobId: string }];
       expect(outboxService.markQueued).toHaveBeenCalledTimes(1);
-      expect(outboxService.markQueued).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId);
+      expect(outboxService.markQueued).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId, 'message.received');
       expect(outboxService.markPending).toHaveBeenCalledTimes(1);
-      expect(outboxService.markPending).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId);
+      expect(outboxService.markPending).toHaveBeenCalledWith(webhook.id, 'stored-key', opts.jobId, 'message.received');
     });
 
     it('does not call markQueued or markPending when producerReady rejects', async () => {
@@ -4637,6 +4701,259 @@ describe('WebhookDeliveryService', () => {
       service.forgetWebhook('wh-10000');
       expect(internal.failingWebhooks.has('wh-10000')).toBe(false);
       mockFetch.mockReset();
+    });
+  });
+
+  describe('hold-wait delay floor and finiteness guard', () => {
+    it.each([
+      [0, 1000],
+      [-100, 1000],
+      [Number.NaN, 1000],
+      [Number.POSITIVE_INFINITY, 1000],
+      [10, 1000],
+      [3_000_000_000, 2_147_483_647],
+    ])('clamps hold-wait delay to %i ms when webhook.retryDelay is %s', async (configuredDelay, expectedDelay) => {
+      const webhook = createMockWebhook({ id: 'wh-hold', events: ['message.received'], retryCount: 2 });
+      (repository.find as jest.Mock).mockResolvedValue([webhook]);
+      (repository.findOne as jest.Mock).mockResolvedValue(webhook);
+      (hookManager.execute as jest.Mock).mockResolvedValue({ continue: true, data: {} });
+      (configService.get as jest.Mock).mockImplementation(<T>(key: string, defaultValue?: T) => {
+        if (key === 'webhook.retryDelay') return configuredDelay;
+        if (key === 'webhook.timeout') return 5000;
+        if (key === 'queue.enabled') return false;
+        return defaultValue;
+      });
+
+      let holding = true;
+      outboxService.isMessageHeld.mockImplementation(() => holding);
+      outboxService.currentMessagePayload.mockResolvedValue(undefined);
+
+      const observedDelays: number[] = [];
+      const backoff = sleep as unknown as jest.Mock;
+      const realSleep = backoff.getMockImplementation();
+      backoff.mockImplementation((ms: number) => {
+        observedDelays.push(ms);
+        holding = false;
+        return Promise.resolve();
+      });
+      const mockFetch = undiciFetch as jest.Mock;
+      mockFetch.mockReset();
+      mockFetch.mockRejectedValueOnce(new Error('transient')).mockResolvedValueOnce({ ok: true, status: 200 });
+
+      try {
+        // Exercise initial hold-wait path (deliverToWebhook)
+        await service.dispatch('sess-1', 'message.received', { id: 'M-hold-1', body: 'hi' });
+        expect(observedDelays[0]).toBe(expectedDelay);
+
+        // Exercise retry hold-wait path (deliverWebhook)
+        observedDelays.length = 0;
+        holding = false;
+        let attempts = 0;
+        mockFetch.mockReset();
+        mockFetch.mockImplementation(() => {
+          attempts++;
+          if (attempts === 1) {
+            holding = true;
+            return Promise.reject(new Error('receiver down'));
+          }
+          return Promise.resolve({ ok: true, status: 200 });
+        });
+        backoff.mockImplementation((ms: number) => {
+          observedDelays.push(ms);
+          // First backoff is the retry delay between attempt 1 and attempt 2; second is the hold-wait.
+          if (observedDelays.length >= 2) holding = false;
+          return Promise.resolve();
+        });
+
+        await expect(
+          service.redeliver(webhook, 'sess-1', 'message.received', 'msg_sess-1_M-hold-2_wh-hold', {
+            id: 'M-hold-2',
+            body: 'hi',
+          }),
+        ).resolves.toBe('delivered');
+        expect(observedDelays.length).toBeGreaterThanOrEqual(2);
+        expect(observedDelays[1]).toBe(expectedDelay);
+      } finally {
+        backoff.mockImplementation(realSleep);
+        mockFetch.mockReset();
+      }
+    });
+  });
+
+  describe('Note-to-Self cross-event outbox collision (SQLite)', () => {
+    let ds: DataSource;
+    let realOutbox: WebhookOutboxService;
+    let delivery: WebhookDeliveryService;
+    let queueStub: {
+      add: jest.Mock;
+      waitUntilReady: jest.Mock;
+      getJob: jest.Mock;
+      toKey: (t: string) => string;
+      getBackend: () => { client: Promise<Record<string, jest.Mock>> };
+    };
+    let queuedJobData: Map<string, WebhookJobData>;
+    let wh: Webhook;
+
+    beforeEach(async () => {
+      ds = await new DataSource({
+        type: 'better-sqlite3',
+        database: ':memory:',
+        entities: [Session, Webhook, WebhookOutboxEvent, WebhookDeliveryFailure],
+        synchronize: true,
+      }).initialize();
+      const session = await ds.getRepository(Session).save({ name: 'self-sess' });
+      wh = await ds.getRepository(Webhook).save({
+        sessionId: session.id,
+        url: 'https://example.com/hook',
+        events: ['message.received', 'message.sent'],
+        active: true,
+        retryCount: 3,
+      });
+      realOutbox = new WebhookOutboxService(ds.getRepository(WebhookOutboxEvent));
+      queuedJobData = new Map();
+      const redisClient = { set: jest.fn().mockResolvedValue('OK'), del: jest.fn().mockResolvedValue(1) };
+      queueStub = {
+        add: jest.fn((_name: string, data: WebhookJobData, opts: { jobId: string }) => {
+          queuedJobData.set(opts.jobId, data);
+          return Promise.resolve({ id: opts.jobId, data });
+        }),
+        waitUntilReady: jest.fn().mockResolvedValue(undefined),
+        getJob: jest.fn((id: string) => {
+          const data = queuedJobData.get(id);
+          if (!data) return Promise.resolve(null);
+          return Promise.resolve({
+            id,
+            data,
+            getState: jest.fn().mockResolvedValue('waiting'),
+            updateData: jest.fn((next: WebhookJobData) => {
+              queuedJobData.set(id, next);
+              return Promise.resolve();
+            }),
+          });
+        }),
+        toKey: (type: string) => `bull:webhook:${type}`,
+        getBackend: () => ({ client: Promise.resolve(redisClient) }),
+      };
+
+      const cfg = {
+        get: jest.fn(<T>(key: string, def?: T): T => {
+          if (key === 'queue.enabled') return true as unknown as T;
+          if (key === 'webhook.timeout') return 5000 as unknown as T;
+          if (key === 'webhook.retryDelay') return 5000 as unknown as T;
+          if (key === 'webhook.maxConcurrent') return 10 as unknown as T;
+          if (key === 'webhook.maxPending') return 100 as unknown as T;
+          if (key === 'webhook.maxPayloadBytes') return (1024 * 1024) as unknown as T;
+          if (key === 'webhook.mediaInlineMaxBytes') return (256 * 1024) as unknown as T;
+          if (key === 'webhook.failurePayloadRetentionHours') return 0 as unknown as T;
+          return def as T;
+        }),
+      };
+
+      const mod = await Test.createTestingModule({
+        providers: [
+          WebhookDeliveryService,
+          { provide: getRepositoryToken(Webhook, 'data'), useValue: ds.getRepository(Webhook) },
+          {
+            provide: getRepositoryToken(WebhookDeliveryFailure, 'data'),
+            useValue: ds.getRepository(WebhookDeliveryFailure),
+          },
+          { provide: WebhookOutboxService, useValue: realOutbox },
+          { provide: ConfigService, useValue: cfg },
+          { provide: HookManager, useValue: hookManager },
+          { provide: LidMappingStoreService, useValue: lidStore },
+          { provide: getQueueToken(QUEUE_NAMES.WEBHOOK), useValue: queueStub },
+        ],
+      }).compile();
+      delivery = mod.get<WebhookDeliveryService>(WebhookDeliveryService);
+    });
+
+    afterEach(async () => {
+      stopRecovery(delivery.recoveryQueue());
+      await delivery.onModuleDestroy();
+      await realOutbox.onModuleDestroy();
+      await ds.destroy();
+    });
+
+    it('holds secondary Note-to-Self event in unwritten, populates job.data.unwritten, and revokes both without corrupting primary outbox row', async () => {
+      const note = {
+        id: 'NOTE-SELF-1',
+        chatId: '628111@c.us',
+        from: '628111@c.us',
+        to: '628111@c.us',
+        fromMe: true,
+        type: 'text',
+        body: 'secret note',
+      };
+
+      await delivery.dispatch(wh.sessionId, 'message.received', note);
+      await delivery.dispatch(wh.sessionId, 'message.sent', note);
+
+      expect(queueStub.add).toHaveBeenCalledTimes(2);
+      const recvCall = queueStub.add.mock.calls[0] as [string, WebhookJobData, { jobId: string }];
+      const sentCall = queueStub.add.mock.calls[1] as [string, WebhookJobData, { jobId: string }];
+      const key = recvCall[1].payload.idempotencyKey;
+      expect(sentCall[1].payload.idempotencyKey).toBe(key);
+
+      // message.received owns the DB outbox row and keeps its own deliveryId; message.sent did not overwrite it.
+      const row = await ds.getRepository(WebhookOutboxEvent).findOneByOrFail({
+        webhookId: wh.id,
+        idempotencyKey: key,
+      });
+      expect(row.event).toBe('message.received');
+      expect(row.state).toBe('queued');
+      expect(row.deliveryId).toBe(recvCall[2].jobId);
+
+      // message.sent is held in unwritten and its BullMQ job carries both unwritten and baseHash.
+      expect(recvCall[1].unwritten).toBeUndefined();
+      expect(sentCall[1].unwritten).toMatchObject({ id: 'NOTE-SELF-1', body: 'secret note' });
+      expect(sentCall[1].baseHash).toBe(dataHash(sentCall[1].unwritten!));
+      expect(realOutbox.hasUnwritten(wh.id, key, 'message.sent')).toBe(true);
+
+      // Revoking retracts BOTH message.received (DB row) and message.sent (unwritten copy + Redis job mark).
+      await delivery.changeMessageCopies(wh.sessionId, 'NOTE-SELF-1', { kind: 'close' });
+      expect(await realOutbox.currentMessagePayload(wh.id, key, 'message.received')).toBeNull();
+      expect(await realOutbox.currentMessagePayload(wh.id, key, 'message.sent')).toBeNull();
+      // Let queuedCopyChanged's async job.updateData settle.
+      await new Promise(resolve => setImmediate(resolve));
+      expect(queuedJobData.get(sentCall[2].jobId)?.unwrittenChange).toBeNull();
+    });
+
+    it('rewrites both message.received and message.sent when a Note-to-Self message is edited', async () => {
+      const note = {
+        id: 'NOTE-SELF-2',
+        chatId: '628111@c.us',
+        from: '628111@c.us',
+        to: '628111@c.us',
+        fromMe: true,
+        type: 'text',
+        body: 'initial note',
+      };
+
+      await delivery.dispatch(wh.sessionId, 'message.received', note);
+      await delivery.dispatch(wh.sessionId, 'message.sent', note);
+
+      const recvCall = queueStub.add.mock.calls[0] as [string, WebhookJobData, { jobId: string }];
+      const sentCall = queueStub.add.mock.calls[1] as [string, WebhookJobData, { jobId: string }];
+      const key = recvCall[1].payload.idempotencyKey;
+
+      await delivery.changeMessageCopies(wh.sessionId, 'NOTE-SELF-2', { kind: 'rewrite', body: 'edited note' });
+
+      expect(await realOutbox.currentMessagePayload(wh.id, key, 'message.received')).toMatchObject({
+        id: 'NOTE-SELF-2',
+        body: 'edited note',
+        edited: true,
+      });
+      expect(await realOutbox.currentMessagePayload(wh.id, key, 'message.sent')).toMatchObject({
+        id: 'NOTE-SELF-2',
+        body: 'edited note',
+        edited: true,
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(queuedJobData.get(sentCall[2].jobId)?.unwrittenChange).toMatchObject({
+        id: 'NOTE-SELF-2',
+        body: 'edited note',
+        edited: true,
+      });
     });
   });
 });

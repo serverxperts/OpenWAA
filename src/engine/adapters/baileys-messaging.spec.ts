@@ -1,12 +1,30 @@
+import { crc32 } from 'zlib';
+import { Boom } from '@hapi/boom';
 import { BadRequestException } from '@nestjs/common';
-import type { WASocket } from '@whiskeysockets/baileys';
-import { BaileysMessaging, type BaileysMessagingHost } from './baileys-messaging';
+import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
+import { BaileysMessaging, IMAGE_MAX_INPUT_PIXELS, type BaileysMessagingHost } from './baileys-messaging';
 import * as loadRemoteMedia from '../../common/media/load-remote-media';
 import { SsrfBlockedError } from '../../common/security/ssrf-guard';
 import { BaileysLifecycle, type BaileysLifecycleHost } from './baileys-lifecycle';
+import { EngineNotReadyError } from '../../common/errors/engine-not-ready.error';
+import { EngineThrottledError } from '../../common/errors/engine-throttled.error';
+import { EngineTransportError } from '../../common/errors/engine-transport.error';
 import { RecipientUnreachableError } from '../../common/errors/recipient-unreachable.error';
 import { EngineNotSentError, provesNothingSent } from '../../common/errors/engine-not-sent.error';
-import { sentNothing } from '../../modules/message/send-pacing.service';
+import { countsTowardSendBreaker, sentNothing } from '../../modules/message/send-pacing.service';
+
+const PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+function pngWithDeclaredDimensions(width: number, height: number): Buffer {
+  const buf = Buffer.from(PNG_BYTES);
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  buf.writeUInt32BE(crc32(buf.subarray(12, 29)) >>> 0, 29);
+  return buf;
+}
 
 type FakeSock = {
   onWhatsApp: jest.Mock;
@@ -452,10 +470,10 @@ describe('BaileysMessaging onWhatsApp send cache', () => {
     const host = makeHost(() => sock);
     host.sessionProxyUrl = () => 'http://proxy.internal:8080';
     const messaging = new BaileysMessaging(host);
-    const buf = Buffer.from([0xff, 0xd8, 0xff]);
+    const buf = PNG_BYTES;
     const spy = jest.spyOn(loadRemoteMedia, 'loadRemoteMediaBuffer').mockResolvedValue({
       data: buf,
-      mimetype: 'image/jpeg',
+      mimetype: 'image/png',
     });
     try {
       await messaging.sendProductMessage('120363999@newsletter', {
@@ -506,5 +524,243 @@ describe('BaileysMessaging onWhatsApp send cache', () => {
       expect(sentNothing(error)).toBe(true);
     }
     expect(sock.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects oversized pixel-count PNGs in sendImageMessage and sendProductMessage with 400 and provesNothingSent', async () => {
+    const sock = makeFakeSock();
+    const messaging = new BaileysMessaging(makeHost(() => sock));
+    const oversizedPng = pngWithDeclaredDimensions(8000, 7000);
+    expect(8000 * 7000).toBeGreaterThan(IMAGE_MAX_INPUT_PIXELS);
+
+    const imageError: unknown = await messaging
+      .sendImageMessage('628111@c.us', { data: oversizedPng, mimetype: 'image/png' })
+      .catch((e: unknown) => e);
+    expect(imageError).toBeInstanceOf(BadRequestException);
+    expect((imageError as Error).message).toMatch(/pixel limit/i);
+    expect(provesNothingSent(imageError)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+
+    const spy = jest.spyOn(loadRemoteMedia, 'loadRemoteMediaBuffer').mockResolvedValueOnce({
+      data: oversizedPng,
+      mimetype: 'image/png',
+    });
+    try {
+      const productError: unknown = await messaging
+        .sendProductMessage('628111@c.us', {
+          id: 'P-BOMB',
+          name: 'Bomb',
+          description: 'Oversized image',
+          imageUrl: 'https://cdn.example/bomb.png',
+          url: 'https://shop.example/p-bomb',
+          isAvailable: true,
+        })
+        .catch((e: unknown) => e);
+      expect(productError).toBeInstanceOf(BadRequestException);
+      expect((productError as Error).message).toMatch(/pixel limit/i);
+      expect(provesNothingSent(productError)).toBe(true);
+      expect(sock.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('preserves EngineThrottledError (WA 429) from onWhatsApp instead of flattening to EngineNotSentError', async () => {
+    const sock = makeFakeSock();
+    sock.onWhatsApp
+      .mockRejectedValueOnce(new Boom('rate-overlimit', { data: 429 }))
+      .mockResolvedValueOnce([{ jid: '628111222333@s.whatsapp.net', exists: true }]);
+    const messaging = new BaileysMessaging(makeHost(() => sock));
+
+    const error: unknown = await messaging.sendTextMessage('628111222333@c.us', 'throttled').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EngineThrottledError);
+    expect(error).not.toBeInstanceOf(EngineNotSentError);
+    expect(sentNothing(error)).toBe(true);
+    expect(provesNothingSent(error)).toBe(true);
+    expect(countsTowardSendBreaker(error)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+
+    // 429 is not cached: a subsequent send retries onWhatsApp and succeeds.
+    await messaging.sendTextMessage('628111222333@c.us', 'after-throttle');
+    expect(sock.onWhatsApp).toHaveBeenCalledTimes(2);
+    expect(sock.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('BaileysMessaging.deleteMessage groupMetadata error mapping', () => {
+  const GROUP = '120363000000000001@g.us';
+  const memberMsg: WAMessage = {
+    key: { id: 'TARGET', remoteJid: GROUP, fromMe: false, participant: '628111@s.whatsapp.net' },
+    message: { conversation: 'hi' },
+    messageTimestamp: 1_700_000_007,
+  };
+
+  function setup(groupMetadata: jest.Mock, opts: { ready?: () => boolean; activeSock?: () => unknown } = {}) {
+    const sock = Object.assign(makeFakeSock(), {
+      groupMetadata,
+      chatModify: jest.fn().mockResolvedValue(undefined),
+    });
+    const current = opts.activeSock ?? (() => sock);
+    const host: BaileysMessagingHost = {
+      ...makeHost(() => current() as FakeSock | null),
+      ensureReady: () => {
+        if (opts.ready && !opts.ready()) throw new EngineNotReadyError();
+      },
+      getSocket: () => {
+        const s = current();
+        if (!s) throw new EngineNotReadyError();
+        return s as unknown as WASocket;
+      },
+      getSocketOrNull: () => (current() as WASocket) ?? null,
+      getStoredMessage: () => Promise.resolve(memberMsg),
+    };
+    return { sock, messaging: new BaileysMessaging(host, 50) };
+  }
+
+  it('maps WA 429 from groupMetadata to EngineThrottledError without deleting', async () => {
+    const groupMetadata = jest.fn().mockRejectedValueOnce(new Boom('rate-overlimit', { data: 429 }));
+    const { sock, messaging } = setup(groupMetadata);
+
+    const error: unknown = await messaging.deleteMessage(GROUP, 'TARGET', true).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EngineThrottledError);
+    expect(sentNothing(error)).toBe(true);
+    expect(provesNothingSent(error)).toBe(true);
+    expect(countsTowardSendBreaker(error)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    expect(sock.chatModify).not.toHaveBeenCalled();
+  });
+
+  it('maps WA 408 from groupMetadata to EngineNotSentError without leaking raw Boom', async () => {
+    const groupMetadata = jest.fn().mockRejectedValueOnce(new Boom('request-timeout', { data: 408 }));
+    const { sock, messaging } = setup(groupMetadata);
+
+    const error: unknown = await messaging.deleteMessage(GROUP, 'TARGET', true).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EngineNotSentError);
+    expect(error).toBeInstanceOf(EngineTransportError);
+    expect(provesNothingSent(error)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    expect(sock.chatModify).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403, 404])('falls back to delete-for-me when groupMetadata refuses with WA %i', async code => {
+    const groupMetadata = jest.fn().mockRejectedValueOnce(new Boom('refused', { data: code }));
+    const { sock, messaging } = setup(groupMetadata);
+
+    await messaging.deleteMessage(GROUP, 'TARGET', true);
+
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    expect(sock.chatModify).toHaveBeenCalledWith(
+      { deleteForMe: { deleteMedia: true, key: memberMsg.key, timestamp: 1_700_000_007 } },
+      GROUP,
+    );
+  });
+
+  it.each<[string, unknown]>([
+    ['Boom(Connection Closed, 428)', new Boom('Connection Closed', { statusCode: 428 })],
+    ['bare websocket close code', 1006],
+    ['WA server error 500', new Boom('internal-server-error', { data: 500 })],
+  ])('maps %s from groupMetadata to EngineNotSentError when socket is still assigned', async (_label, failure) => {
+    const groupMetadata = jest.fn().mockRejectedValueOnce(failure);
+    const { sock, messaging } = setup(groupMetadata);
+
+    const error: unknown = await messaging.deleteMessage(GROUP, 'TARGET', true).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EngineNotSentError);
+    expect(provesNothingSent(error)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    expect(sock.chatModify).not.toHaveBeenCalled();
+  });
+
+  it('maps groupMetadata failure to EngineNotReadyError when the socket is torn down or swapped mid-query', async () => {
+    let active: unknown;
+    let ready = true;
+    const groupMetadata = jest.fn(() => {
+      ready = false;
+      active = null;
+      return Promise.reject(new Boom('Connection Closed', { statusCode: 428 }));
+    });
+    const { sock, messaging } = setup(groupMetadata, {
+      ready: () => ready,
+      activeSock: () => active,
+    });
+    active = sock;
+
+    const error: unknown = await messaging.deleteMessage(GROUP, 'TARGET', true).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(EngineNotReadyError);
+    expect(provesNothingSent(error)).toBe(true);
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    expect(sock.chatModify).not.toHaveBeenCalled();
+  });
+});
+
+describe('BaileysMessaging.changeStored accountClears unlink fence', () => {
+  const unavailable = () => Object.assign(new Error('Connection terminated unexpectedly'), { code: 'ECONNREFUSED' });
+  const ownMsg: WAMessage = {
+    key: { id: 'OWN1', remoteJid: '628111@s.whatsapp.net', fromMe: true },
+    message: { conversation: 'hello' },
+    messageTimestamp: 1_700_000_000,
+  };
+
+  it('keeps a failed stored-copy change while accountClears is unchanged, and drops it if an unlink lands mid-update', async () => {
+    let clears = 0;
+    let releaseUpdate!: () => void;
+    const keepStoredChange = jest.fn();
+    const updateStoredMessage = jest.fn();
+    const sock = makeFakeSock();
+    const host: BaileysMessagingHost = {
+      ...makeHost(() => sock),
+      getStoredMessage: () => Promise.resolve(ownMsg),
+      updateStoredMessage,
+      keepStoredChange,
+      accountClears: () => clears,
+    };
+    const messaging = new BaileysMessaging(host);
+
+    // Control: database unavailable with no unlink -> keepStoredChange is called.
+    updateStoredMessage.mockRejectedValueOnce(unavailable());
+    await messaging.deleteMessage('628111@c.us', 'OWN1', true);
+    expect(keepStoredChange).toHaveBeenCalledTimes(1);
+
+    // Unlink lands while updateStoredMessage is in flight and then fails -> keepStoredChange is NOT called.
+    updateStoredMessage.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          releaseUpdate = () => reject(unavailable());
+        }),
+    );
+    const deleting = messaging.deleteMessage('628111@c.us', 'OWN1', true);
+    for (let i = 0; i < 10 && !releaseUpdate; i++) await new Promise(resolve => setImmediate(resolve));
+    clears++;
+    releaseUpdate();
+    await deleting;
+
+    expect(keepStoredChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips updateStoredMessage and keepStoredChange when an unlink lands during the outbound send', async () => {
+    let clears = 0;
+    const keepStoredChange = jest.fn();
+    const updateStoredMessage = jest.fn().mockRejectedValue(unavailable());
+    const sock = makeFakeSock();
+    sock.sendMessage.mockImplementationOnce(() => {
+      clears++;
+      return Promise.resolve({ key: { id: 'DEL1' }, messageTimestamp: 1_700_000_001 });
+    });
+    const host: BaileysMessagingHost = {
+      ...makeHost(() => sock),
+      getStoredMessage: () => Promise.resolve(ownMsg),
+      updateStoredMessage,
+      keepStoredChange,
+      accountClears: () => clears,
+    };
+    const messaging = new BaileysMessaging(host);
+
+    await messaging.deleteMessage('628111@c.us', 'OWN1', true);
+
+    expect(updateStoredMessage).not.toHaveBeenCalled();
+    expect(keepStoredChange).not.toHaveBeenCalled();
   });
 });

@@ -867,10 +867,12 @@ test('the gate exits 1 on a new inline body and on a recorded one that is gone',
   assert.match(added.output, /POST \/api\/sessions\/\{sessionId\}\/brand-new declares an inline object/);
 
   const named = runGateOnCopy({
-    contract: contract => {
-      contract.paths['/api/sessions/{sessionId}/channels/subscribe'].post.requestBody = json(ref('UpsertLabelDto'));
-      return contract;
-    },
+    script: source =>
+      editSource(
+        source,
+        'const INLINE_BODIES = {};',
+        "const INLINE_BODIES = { 'POST /api/sessions/{sessionId}/channels/subscribe': 'now named' };",
+      ),
   });
   assert.equal(named.status, 1, named.output);
   assert.match(named.output, /INLINE_BODIES lists POST \/api\/sessions\/\{sessionId\}\/channels\/subscribe.*remove it/);
@@ -1163,7 +1165,12 @@ test('the CLI refuses numeric status fonts declared as strings in every typed SD
   const cases = [
     [
       'sdk/javascript/src/types.ts',
-      s => edit(s, 'font?: 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10;', "font?: '0' | '1' | '2' | '6' | '7' | '8' | '9' | '10';"),
+      s =>
+        edit(
+          s,
+          'export type StatusFont = 0 | 1 | 2 | 6 | 7 | 8 | 9 | 10;',
+          "export type StatusFont = '0' | '1' | '2' | '6' | '7' | '8' | '9' | '10';",
+        ),
     ],
     [
       'sdk/python/openwa/types.py',

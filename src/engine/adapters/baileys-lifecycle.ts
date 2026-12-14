@@ -21,7 +21,7 @@ import { createProxyDispatcher, hasUnauthenticatableSocks4Credentials } from '..
 import { type ConcurrencyLimiter } from '../../common/utils/concurrency-limiter';
 import { type createLogger } from '../../common/services/logger.service';
 import { BaileysAdapterConfig } from '../types/baileys.types';
-import { useAtomicMultiFileAuthState } from './baileys-auth-store';
+import { drainAuthFolder, useAtomicMultiFileAuthState } from './baileys-auth-store';
 import { createBaileysLogger } from './baileys-logger';
 import { GroupMetadataCache, groupMetadataCacheTtlMs } from './baileys-group-metadata-cache';
 import { BaileysVersionResolver } from './baileys-version-resolver';
@@ -58,6 +58,8 @@ const STORED_PREVIEWS_READ_TIMEOUT_MS = 10_000;
 
 /** The read, or an error once it has taken {@link STORED_PREVIEWS_READ_TIMEOUT_MS}: a late answer is dropped. */
 async function withinStoredReadBudget<T>(read: Promise<T>): Promise<T> {
+  // Suppress late rejections if the timeout wins the race.
+  void read.catch(() => undefined);
   let giveUp: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -414,7 +416,7 @@ export class BaileysLifecycle {
   private qrRenderSequence = 0;
   private phoneNumber: string | null = null;
   private pushName: string | null = null;
-  /** Aborted by disconnect()/logout()/destroy(); the adapter is single-use from then on. */
+  /** Aborted by disconnect()/logout()/destroy() and terminal closes; the adapter is single-use from then on. */
   private readonly teardown = new AbortController();
   private get intentionalClose(): boolean {
     return this.teardown.signal.aborted;
@@ -445,6 +447,10 @@ export class BaileysLifecycle {
   private proxyAgent?: Agent;
   /** One-shot latch so duplicate 401 loggedOut closes run remote-logout cleanup at most once. */
   private remoteLoggedOutHandled = false;
+  /** Active auth-state instances opened by this lifecycle, fenced and drained before wiping authPath. */
+  private readonly authClosers = new Set<() => Promise<void>>();
+  /** In-flight drain promises from auth states already fenced ahead of clearAuthState(). */
+  private readonly authDrains = new Set<Promise<void>>();
   /**
    * The participant lists Baileys reuses for group sends instead of querying one per message. Kept up to
    * date by the group events registered below, dropped with every socket (see dropConnectionState).
@@ -579,11 +585,17 @@ export class BaileysLifecycle {
   }
 
   private async connectInner(): Promise<void> {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     this.setStatus(EngineStatus.INITIALIZING);
     // Build the egress proxy agent BEFORE any auth-state I/O so an unusable proxy value fails the
     // session (engine_error) instead of silently connecting direct (#859).
     let proxyAgent: Agent | undefined;
     let agentAdopted = false;
+    let closeAuth: (() => Promise<void>) | undefined;
+    let authAdopted = false;
     if (this.host.config.proxyUrl) {
       proxyAgent = createProxyAgent(this.host.config.proxyUrl);
       const { protocol, host } = new URL(this.host.config.proxyUrl);
@@ -603,7 +615,12 @@ export class BaileysLifecycle {
       if (this.intentionalClose) {
         return;
       }
-      const { state, saveCreds } = await useAtomicMultiFileAuthState(this.host.authPath, b, this.host.logger);
+      const auth = await useAtomicMultiFileAuthState(this.host.authPath, b, this.host.logger);
+      const { state, saveCreds } = auth;
+      closeAuth = typeof auth.close === 'function' ? auth.close : undefined;
+      if (closeAuth) {
+        this.authClosers.add(closeAuth);
+      }
       // A teardown during those loads already closed the dispatcher: the lookup would build a new one
       // that nothing closes and send the stopped session's requests through its proxy. One during the
       // lookup aborts it, and the latch check below bails.
@@ -684,7 +701,10 @@ export class BaileysLifecycle {
         try {
           void previous.end(undefined);
         } catch {
-          // end() may already have run from Baileys' own close handler — a safe no-op.
+          // end() may already have run from Baileys' own close handler: a safe no-op.
+        }
+        for (const priorClose of [...this.authClosers]) {
+          if (priorClose !== closeAuth) this.fenceAuthState(priorClose);
         }
       }
       this.destroyProxyAgent();
@@ -990,6 +1010,11 @@ export class BaileysLifecycle {
 
       this.proxyAgent = proxyAgent;
       agentAdopted = true;
+      authAdopted = true;
+      // Clear the in-flight connect guard before exposing the new socket: a close queued in a
+      // microtask during socket setup runs before connect()'s finally block, and must not be
+      // dropped as a duplicate close.
+      this.connecting = false;
       this.sock = sock;
       this.connectingTimer = setTimeout(() => {
         if (this.sock === sock && sock.ws.isConnecting) {
@@ -1000,6 +1025,9 @@ export class BaileysLifecycle {
     } finally {
       if (!agentAdopted) {
         this.destroyAgent(proxyAgent);
+      }
+      if (!authAdopted && closeAuth) {
+        this.fenceAuthState(closeAuth);
       }
     }
   }
@@ -1243,6 +1271,10 @@ export class BaileysLifecycle {
 
     if (connection === 'open') {
       this.socketProgress.opened = true;
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = undefined;
+      }
       clearTimeout(this.connectingTimer);
       this.cancelPairingWindow();
       this.qrCode = null;
@@ -1285,7 +1317,7 @@ export class BaileysLifecycle {
         return;
       }
 
-      if (verdictCode === this.lib?.DisconnectReason.loggedOut) {
+      if (verdictCode === (this.lib?.DisconnectReason.loggedOut ?? 401)) {
         // Credentials invalidated — terminal. Re-linking requires a fresh QR/pairing, so the now-dead
         // multi-file auth dir MUST be wiped: otherwise the next connect() reloads the stale creds and
         // Baileys silently retries them instead of emitting a new QR, leaving the session stuck (no QR).
@@ -1359,9 +1391,9 @@ export class BaileysLifecycle {
       // closes Baileys can emit per drop do not flap onStateChanged.
       this.setStatus(EngineStatus.INITIALIZING);
 
-      // Duplicate close while a reconnect timer is already pending — ignore it WITHOUT burning an
-      // attempt (Baileys can emit more than one close per drop; the increment must come after this).
-      if (this.reconnectTimer) {
+      // Duplicate close while a reconnect is already in flight or scheduled: ignore it without
+      // burning an attempt or arming a timer that would later disconnect the newly opened socket.
+      if (this.connecting || this.reconnectTimer) {
         return;
       }
 
@@ -1534,6 +1566,7 @@ export class BaileysLifecycle {
 
   disconnect(): Promise<void> {
     this.teardown.abort();
+    this.fenceAuthStates();
     this.host.fenceStoredWrites?.();
     this.host.inboundLimiter?.close();
     if (this.reconnectTimer) {
@@ -1553,7 +1586,7 @@ export class BaileysLifecycle {
     // not-found instead of acting on a closed connection.
     this.dropConnectionState();
     this.setStatus(EngineStatus.DISCONNECTED);
-    return Promise.resolve();
+    return this.drainAuthStates();
   }
 
   async logout(options: { refusedLink?: boolean } = {}): Promise<void> {
@@ -1569,7 +1602,7 @@ export class BaileysLifecycle {
     // registered for the whole reconnect backoff.
     const sourceSock = this.sock;
     if (!sourceSock) {
-      this.closeFetchDispatcher();
+      this.localSocketShutdown(null);
       throw new Error('No live WhatsApp socket — the unlink was not sent');
     }
 
@@ -1620,10 +1653,10 @@ export class BaileysLifecycle {
         throw new Error('WhatsApp did not acknowledge the unlink request');
       }
 
-      // Acknowledged. End/null the captured socket, clear live call handles, and drop to
-      // DISCONNECTED before the awaited cleanup so no send/path observes a half-torn-down socket.
+      // Acknowledged. Fence pending inbound work, end/null the captured socket, clear live call
+      // handles, and drop to DISCONNECTED before the awaited cleanup so no send/path observes a
+      // half-torn-down socket.
       this.localSocketShutdown(sourceSock);
-      this.host.fenceStoredWrites();
       // A refused link's account wrote nothing to the session's stores (see above): they stay, as what the session
       // kept for its bound account does.
       if (!options.refusedLink) await this.clearStoredAccountState();
@@ -1672,27 +1705,32 @@ export class BaileysLifecycle {
    * points at the same object (a concurrent reconnect could have swapped in a fresh one). Called at
    * every logout exit so the service's 502 genuinely means "stopped locally, operation incomplete".
    */
-  private localSocketShutdown(sourceSock: WASocket): void {
+  private localSocketShutdown(sourceSock?: WASocket | null): void {
+    this.fenceAuthStates();
+    this.host.fenceStoredWrites?.();
     this.host.inboundLimiter?.close();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
     clearTimeout(this.connectingTimer);
+    this.connectingTimer = undefined;
     this.cancelAddressbookRestore();
     this.cancelPairingWindow();
-    this.detachSocketListeners(sourceSock);
-    try {
-      void sourceSock.end(undefined);
-    } catch {
-      // end() may already have run from Baileys' own close handler: a safe no-op.
+    if (sourceSock) {
+      this.detachSocketListeners(sourceSock);
+      try {
+        void sourceSock.end(undefined);
+      } catch {
+        // end() may already have run from Baileys' own close handler: a safe no-op.
+      }
     }
     this.destroyProxyAgent();
     this.closeFetchDispatcher();
     // Cached call handles die with the connection — drop them so a later rejectCall() reports
     // not-found (404) instead of acting on a dead socket (mirrors disconnect/destroy).
     this.dropConnectionState();
-    if (this.sock === sourceSock) {
+    if (sourceSock && this.sock === sourceSock) {
       this.sock = null;
     }
     this.setStatus(EngineStatus.DISCONNECTED);
@@ -1700,16 +1738,23 @@ export class BaileysLifecycle {
 
   /**
    * Synchronous teardown for terminal non-logout closes (440 connectionReplaced, 403 forbidden):
-   * detaches socket listeners before ending the dead socket, tears down proxy/dispatcher resources,
-   * drops connection-scoped caches, and transitions to FAILED before onError is emitted.
+   * aborts any in-flight connect, clears pending timers, detaches socket listeners before ending
+   * the dead socket, tears down proxy/dispatcher resources, drops connection-scoped caches, and
+   * transitions to FAILED before onError is emitted.
    */
   private teardownTerminalClose(): void {
+    this.teardown.abort();
+    this.fenceAuthStates();
     this.host.fenceStoredWrites?.();
     this.host.inboundLimiter?.close();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
+    clearTimeout(this.connectingTimer);
+    this.connectingTimer = undefined;
+    this.cancelAddressbookRestore();
+    this.cancelPairingWindow();
     const dead = this.sock;
     this.sock = null;
     this.detachSocketListeners(dead);
@@ -1764,6 +1809,7 @@ export class BaileysLifecycle {
     }
     this.destroyProxyAgent();
     this.closeFetchDispatcher();
+    this.fenceAuthStates();
 
     const cleanup = (async (): Promise<void> => {
       try {
@@ -1897,6 +1943,38 @@ export class BaileysLifecycle {
     if (failure !== undefined) throw failure instanceof Error ? failure : new Error('The stores could not be cleared');
   }
 
+  /** Synchronously fence one auth-state instance and track its drain promise until settled. */
+  private fenceAuthState(close: (() => Promise<void>) | undefined): void {
+    if (!close) return;
+    this.authClosers.delete(close);
+    let drain: Promise<void>;
+    try {
+      drain = Promise.resolve(close()).catch(() => undefined);
+    } catch {
+      return;
+    }
+    this.authDrains.add(drain);
+    void drain.finally(() => this.authDrains.delete(drain));
+  }
+
+  /** Synchronously fence every active auth-state instance so no queued or future write touches authPath. */
+  private fenceAuthStates(): void {
+    for (const close of [...this.authClosers]) {
+      this.fenceAuthState(close);
+    }
+  }
+
+  /** Fence all active auth-state instances and wait for every in-flight write under authPath to finish. */
+  private async drainAuthStates(): Promise<void> {
+    this.fenceAuthStates();
+    if (this.authDrains.size > 0) {
+      await Promise.allSettled([...this.authDrains]);
+    }
+    if (typeof drainAuthFolder === 'function') {
+      await drainAuthFolder(this.host.authPath);
+    }
+  }
+
   /**
    * Delete this session's on-disk multi-file auth state (`authDir/sessionId`). Required after a terminal
    * logout: Baileys would otherwise reload the now-invalid creds on the next connect() and retry them
@@ -1906,8 +1984,9 @@ export class BaileysLifecycle {
    * is incomplete), not be swallowed.
    */
   private async clearAuthState(): Promise<void> {
+    await this.drainAuthStates();
     try {
-      await fs.promises.rm(this.host.authPath, { recursive: true, force: true });
+      await fs.promises.rm(this.host.authPath, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
       this.host.logger.log('Cleared Baileys auth state', { authPath: this.host.authPath });
     } catch (err) {
       this.host.logger.warn('Failed to clear Baileys auth state', {
@@ -1919,6 +1998,7 @@ export class BaileysLifecycle {
 
   destroy(): Promise<void> {
     this.teardown.abort();
+    this.fenceAuthStates();
     this.host.fenceStoredWrites?.();
     this.host.inboundLimiter?.close();
     if (this.reconnectTimer) {
@@ -1936,7 +2016,7 @@ export class BaileysLifecycle {
     this.closeFetchDispatcher();
     this.dropConnectionState();
     this.setStatus(EngineStatus.DISCONNECTED);
-    return Promise.resolve();
+    return this.drainAuthStates();
   }
 
   // Baileys has no separate Chromium process to SIGKILL (destroy() already ends the socket
