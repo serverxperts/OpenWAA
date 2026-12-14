@@ -7,7 +7,7 @@ export class CreateSaasFoundationTables1792600000000 implements MigrationInterfa
   public async up(queryRunner: QueryRunner): Promise<void> {
     const isPg = queryRunner.connection.options.type === 'postgres';
     const tsType = isPg ? 'timestamp with time zone' : 'datetime';
-    const nowExpr = isPg ? 'NOW()' : "datetime('now')";
+    const nowExpr = 'CURRENT_TIMESTAMP';
     const uuidType = isPg ? 'uuid' : 'varchar(36)';
     const uuidDefault = isPg ? 'DEFAULT gen_random_uuid()' : '';
     const jsonType = isPg ? 'jsonb' : 'text';
