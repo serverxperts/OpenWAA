@@ -35,6 +35,34 @@ export interface MessageResult {
    * row can store that label instead of the raw `buttonId`.
    */
   body?: string;
+  /**
+   * The chat the persisted row is filed under, when the engine's number lookup answered another id than the
+   * caller's chat id names. WhatsApp holds some numbers under other digits than people type (a Brazilian mobile
+   * with or without its ninth digit), and the conversation lives under the number it holds, so the row is filed
+   * there: a phone id in the neutral dialect (`<phone>@c.us`), also when the engine sent to that number's LID. It
+   * is the contact's `<lid>@lid` when WhatsApp answered only a LID, which it pairs with no phone (whatsapp-web.js).
+   */
+  resolvedChatId?: string;
+  /**
+   * The chat the engine acted in, neutral dialect: for a send, the chat the message was delivered to, reported when
+   * it is not the one the caller named; for an edit, the chat the edited message is stored under. Either can be another
+   * form of the caller's chat id (the LID of a contact the caller named by phone number). A send's row keeps it beside
+   * the chat it is filed under when the two differ, and an edit's stored row is judged by it, so a row a
+   * `message:received` or `message:sent` handler filed under another chat still takes the edit. Absent when the engine
+   * does not report it.
+   */
+  engineChatId?: string;
+}
+
+/**
+ * Callbacks around each photo of an album send, so the caller can keep its own record of each one. Declared as
+ * properties: the parity gate reads call-shaped members of this file as engine methods (see {@link Quotable}).
+ */
+export interface AlbumProgress {
+  /** Before photo `index` goes out; the album's header already has. A throw stops the album there. */
+  beforeTile: (index: number, albumId: string) => Promise<void>;
+  /** Photo `index` went out. */
+  tileSent: (index: number, result: MessageResult) => Promise<void>;
 }
 
 /**
@@ -207,6 +235,17 @@ export interface IncomingMessage {
   /** Styling of a text status/story: the WhatsApp font index. Only set by engines that expose it. */
   font?: number;
   poll?: PollDetails;
+  /**
+   * The WhatsApp album a photo or video belongs to. `id` is the id of the album's header message, which carries no
+   * content and is neither stored nor announced. Only a photo of an album this gateway sent also has `index`, its
+   * place in the request. whatsapp-web.js does not set it.
+   */
+  album?: { id: string; index?: number };
+  /**
+   * Set on an HD copy of a photo or video: the id of the standard-quality message it copies, which arrives as a
+   * message of its own. A consumer that wants each picture once skips a message that carries it. Baileys only.
+   */
+  hdCopyOf?: string;
   media?: {
     mimetype: string;
     filename?: string;
@@ -780,6 +819,20 @@ export interface PollVoteEvent {
 }
 
 /**
+ * A chat's mute and archive state after one of them changed, from the phone, another client or this API.
+ * Always both flags in full, with the same meaning as on {@link ChatSummary}, so a consumer replaces what it
+ * holds for the chat rather than merging a partial update.
+ */
+export interface ChatUpdateEvent {
+  /** Neutral id of the chat. */
+  chatId: string;
+  muted: boolean;
+  /** Epoch MILLISECONDS the mute ends, `0` for a mute with no end; absent when not muted. */
+  muteExpiration?: number;
+  archived: boolean;
+}
+
+/**
  * A group membership or metadata change, mapped at the adapter boundary to this neutral
  * shape so consumers never see engine-specific payloads:
  *  - whatsapp-web.js: `group_join` / `group_leave` / `group_update` /
@@ -788,7 +841,7 @@ export interface PollVoteEvent {
  *    surfaced), `groups.update` (subject/desc/announce/restrict), `groups.upsert` (this
  *    session added to or joining a group; participantIds is the session's own id) and `group.join-request`
  *    (action 'created' only — the wwebjs event has no revoke/reject counterpart, so only
- *    the shared signal is surfaced; rc14 itself emits the event only for non-admin-add
+ *    the shared signal is surfaced; 7.1.1 itself emits the event only for non-admin-add
  *    requests — the direct self-request stub 144 is unhandled upstream, marked TODO at
  *    Utils/process-message.js — so an invite-link self-request may not fire on Baileys).
  * All ids are in the neutral dialect (`@g.us` / `@c.us`; a lid stays `<id>@lid` when the
@@ -1079,6 +1132,62 @@ export interface EngineEventCallbacks {
   onMessageReaction?: (event: ReactionEvent) => void;
   onMessageEdited?: (message: EditedMessage) => void;
   /**
+   * Fired for a message the engine could not read because the stored message it needs (the secret an encrypted edit,
+   * reaction, poll vote or RSVP is read with) could not be read: the store failed, not answered that it holds none.
+   * `raw` is the message as the engine keeps it, for the session to keep and hand back once the store answers, through
+   * the engine's InboundRedelivery (inbound-redelivery.ts). Fired after a stop, a replaced connection or a destroy
+   * overtook the read too, as they leave the account linked; not for one an unlink overtook. Baileys only.
+   */
+  onInboundUnreadable?: (kept: { messageId: string; raw: string; targetId?: string }) => void;
+  /**
+   * Whether the session keeps a message that changes `targetId` (see onInboundUnreadable): a later edit, reaction,
+   * poll vote or RSVP of that message is kept behind it, so the older one, handed back later, does not undo it.
+   * Baileys only.
+   */
+  isChangeKept?: (targetId: string) => boolean;
+  /**
+   * Fired when the engine's copy of a message (the one a later edit, reaction, poll vote or RSVP of it is read with)
+   * could not be written because the database could not answer: `raw` is that copy, for the session to keep and hand
+   * back once it answers, through the engine's InboundRedelivery (inbound-redelivery.ts). Not fired for a write an
+   * unlink overtook (see onStoredAccountCleared). Baileys only.
+   */
+  onStoredCopyRefused?: (kept: { messageId: string; raw: string }) => void;
+  /** Whether the session keeps the copy of `messageId` to be written (see onStoredCopyRefused). Baileys only. */
+  isStoredCopyKept?: (messageId: string) => boolean;
+  /**
+   * Fired when the engine learns more of a message than it knew when the session kept its copy (see onStoredCopyRefused):
+   * `revise` takes the kept `raw` and returns it with that added, for the session to keep in its place and hand back.
+   * Nothing changes when no copy of `messageId` is kept. Baileys only.
+   */
+  reviseStoredCopy?: (messageId: string, revise: (raw: string) => string) => void;
+  /**
+   * Fired when a change of the engine's copy of `messageId` could not be written because the database could not answer
+   * (`changeId` names the message that made it; `kind` a delete, `blank`, an edit, `text`, the removal of a copy a
+   * conflicting delivery stored, `remove`, or the server id a channel post was given, `server-id`): `raw` is the
+   * change, for the session to keep and hand back once it answers, through the engine's InboundRedelivery. Fired too
+   * for a delete or edit a stop, a replaced connection or a destroy kept from reaching the copy, as they leave the
+   * account linked; not for one an unlink overtook. Baileys only.
+   */
+  onStoredChangeRefused?: (kept: {
+    messageId: string;
+    changeId: string;
+    raw: string;
+    kind: 'blank' | 'text' | 'remove' | 'server-id';
+  }) => void;
+  /**
+   * Fired when the engine starts clearing the stored messages of an account it unlinked: what the session keeps to hand
+   * back to it (onInboundUnreadable, onStoredCopyRefused) belongs to that account and is dropped, so the next account to
+   * link the session gets none of it. Not guarded on the engine still being live: the store it clears is the session's.
+   * Baileys only.
+   */
+  onStoredAccountCleared?: () => void;
+  /**
+   * Fired when the database refused that clear: `raw` holds the time it was refused at, for the session to keep and run
+   * against the engine's stores (shared services) once it answers, with or without an engine, clearing what the account
+   * wrote up to then and leaving what the next account wrote since. Baileys only.
+   */
+  onStoredAccountWipeRefused?: (kept: { raw: string }) => void;
+  /**
    * Fired for each RSVP to a WhatsApp event (consumers emit `event.response`). Baileys only: it
    * decrypts the RSVP itself from the stored event creation message. whatsapp-web.js never fires it.
    */
@@ -1088,6 +1197,11 @@ export interface EngineEventCallbacks {
    * Baileys requires the poll creation message (and its secret) to remain in the session message store.
    */
   onPollVote?: (event: PollVoteEvent) => void;
+  /**
+   * Fired when a chat's mute or archive state changes (consumers emit `chat.update`). Not fired for the
+   * state a history sync or a pairing brings in. Baileys does not fire it when a timed mute runs out.
+   */
+  onChatUpdate?: (event: ChatUpdateEvent) => void;
   /**
    * Fired on group membership changes (join/leave), group metadata updates
    * (subject/description/announce/locked), and pending join requests. The `kind` selects the
@@ -1237,7 +1351,12 @@ export interface SessionLifecycleCapability {
 
   disconnect(): Promise<void>; // Closes browser but keeps session (can reconnect without QR)
 
-  logout(): Promise<void>; // Logs out and clears session data (requires QR scan again)
+  /**
+   * Logs out and clears session data (requires QR scan again). With `refusedLink`, the account linked is one the
+   * session's binding refused: only that account is let go of (its device unlinked, its credentials removed), and what
+   * the session stores, which is the bound account's, stays. An engine that stores nothing for the session ignores it.
+   */
+  logout(options?: { refusedLink?: boolean }): Promise<void>;
 
   destroy(): Promise<void>;
 
@@ -1306,13 +1425,29 @@ export interface MessagingCapability {
 
   sendStickerMessage(chatId: string, media: MediaInput): Promise<MessageResult>;
 
+  /**
+   * Send photos as one WhatsApp album to a contact or group (a channel, status or broadcast list is refused): a
+   * header announcing them, then each photo tied to it, in order. Every photo is fetched and checked before the
+   * header goes out, so a bad one sends nothing. Each stays within MEDIA_DOWNLOAD_MAX_BYTES and all together
+   * within twice that. `albumId` is the header's message id.
+   */
+  sendAlbumMessage(chatId: string, media: MediaInput[], progress: AlbumProgress): Promise<{ albumId: string }>;
+
   sendPollMessage(chatId: string, poll: PollInput): Promise<MessageResult>;
 
   /**
    * Reply to a message, quoting it. `mentions` tags participants exactly as on the send routes: the
-   * text must also carry the matching `@<number>` token for WhatsApp to render the tag.
+   * text must also carry the matching `@<number>` token for WhatsApp to render the tag. `quotedChatId`, when given,
+   * is the chat the quoted message is checked to be in, where it is not `chatId`: the chat an API send the reply quotes
+   * was delivered to. The reply still goes to `chatId`.
    */
-  replyToMessage(chatId: string, quotedMsgId: string, text: string, mentions?: string[]): Promise<MessageResult>;
+  replyToMessage(
+    chatId: string,
+    quotedMsgId: string,
+    text: string,
+    mentions?: string[],
+    options?: { quotedChatId?: string },
+  ): Promise<MessageResult>;
 
   forwardMessage(fromChatId: string, toChatId: string, messageId: string): Promise<MessageResult>;
 }
@@ -1338,9 +1473,15 @@ export interface MessageOperationsCapability {
    * Delete a message. Resolves the id the engine keys the deleted message by, when it reports one, so the caller can
    * clear the stored copy under that id too: whatsapp-web.js resolves the serialized id of the message it found, which
    * differs from the id it was given when that was the bare key id of a message it keys by the serialized id. An engine
-   * that keys the message by the id it was given (Baileys) resolves nothing.
+   * that keys the message by the id it was given (Baileys) reports no `id`. `engineChatId` is the chat the deleted
+   * message is stored under, as {@link MessageResult.engineChatId} says for an edit. An engine plugin written before
+   * these fields may still resolve the id alone, as a string.
    */
-  deleteMessage(chatId: string, messageId: string, forEveryone?: boolean): Promise<string | void>;
+  deleteMessage(
+    chatId: string,
+    messageId: string,
+    forEveryone?: boolean,
+  ): Promise<{ id?: string; engineChatId?: string } | string | void>;
 
   /**
    * Edit the body of a text message. Only the account's OWN messages can be edited; engines reject

@@ -15,6 +15,8 @@ import { ChatMediaArchiveService } from '../chat-media/chat-media-archive.servic
 import type { StorageService } from '../../common/storage/storage.service';
 import { mergeSentMetadata, updateMessageMetadata } from '../message/message-metadata';
 import { PRUNE_BATCH_SIZE, PRUNE_READ_AHEAD_POSTGRES, pruneInBatches } from '../../common/utils/batched-prune';
+import { isCanceledStatement, isDatabaseError, isDeadlock, isTransientDbError } from '../../common/utils/db-errors';
+import { isDatabaseUnavailable } from '../../common/utils/recovery-queue';
 
 const describePostgres = process.env.DATABASE_TYPE === 'postgres' ? describe : describe.skip;
 
@@ -335,7 +337,7 @@ describePostgres('webhook and media recovery on PostgreSQL', () => {
     expect(await outbox.findStale(new Date(), 1)).toEqual([
       expect.objectContaining({ state: 'queued', payload: { body: 'retained' } }),
     ]);
-    await outbox.close(input.webhookId, 'key', 'dispatched');
+    await outbox.close(input.webhookId, 'key', 'dispatched', input.event);
     await outbox.markQueued(input.webhookId, 'key', 'late');
     expect(await repository.findOneByOrFail({ idempotencyKey: 'key' })).toMatchObject({
       state: 'dispatched',
@@ -467,6 +469,27 @@ describePostgres('webhook and media recovery on PostgreSQL', () => {
       expect(await outbox.count()).toBe(5);
     });
 
+    it('keeps a settled row of a message a handler filed elsewhere while a failed delivery keeps a copy of it', async () => {
+      const outbox = ds.getRepository(WebhookOutboxEvent);
+      await ds.query(
+        `INSERT INTO webhook_outbox_events (id, "webhookId", "sessionId", event, "idempotencyKey", "deliveryId", payload, state, attempts, "createdAt", "engineRef")
+         SELECT gen_random_uuid(), 'wh-1', 'sess-1', 'message.sent', k, 'dlv-' || k, NULL, 'failed', 1, now() - interval '30 days', r
+         FROM (VALUES ('moved-kept', '{"chatId":"628111@c.us","direction":"outgoing","author":null}'),
+                      ('moved-gone', '{"chatId":"628111@c.us","direction":"outgoing","author":null}'),
+                      ('plain-kept', NULL)) AS v(k, r)`,
+      );
+      await seedFailures(1, 'moved-kept-x', '1 day');
+      await ds.query(`UPDATE webhook_delivery_failures SET "idempotencyKey" = 'moved-kept'`);
+      await ds.query(
+        `INSERT INTO webhook_delivery_failures (id, "webhookId", "sessionId", event, url, "idempotencyKey", "deliveryId", attempts, "lastStatusCode", "lastError", payload, "createdAt")
+         VALUES (gen_random_uuid(), 'wh-1', 'sess-1', 'message.sent', 'https://receiver.example/hook', 'plain-kept', 'dlv-plain', 3, 503, 'HTTP 503', '{"id":"P"}'::jsonb, now())`,
+      );
+
+      await expect(new WebhookOutboxService(outbox).pruneSettled(7)).resolves.toBe(2);
+
+      expect((await outbox.find()).map(row => row.idempotencyKey)).toEqual(['moved-kept']);
+    });
+
     it('clears the payloads of a backlog of failure rows, then expires the rows, in bounded statements', async () => {
       const backlog = 2 * PRUNE_BATCH_SIZE + 300;
       await seedFailures(backlog, 'old', '200 days');
@@ -508,6 +531,63 @@ describePostgres('webhook and media recovery on PostgreSQL', () => {
       expect(removed).toBe(3);
       const left = (await outbox.find({ order: { idempotencyKey: 'ASC' } })).map(row => row.idempotencyKey);
       expect(left).toEqual(['failed-4', 'failed-5', 'held-1', 'held-2', 'held-3']);
+    });
+  });
+
+  // A request answers its 503 for these, and the recovery queue keeps the write it was making: read here from the errors
+  // PostgreSQL and its driver raise, through TypeORM, not from their codes alone.
+  describe('a statement PostgreSQL aborted or canceled', () => {
+    const settled = (work: Promise<unknown>): Promise<unknown> =>
+      work.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    const lock = 'UPDATE webhooks SET url = url WHERE id = $1';
+
+    it('reads a transaction aborted on a deadlock as one worth another try', async () => {
+      const other = await webhooks.save({ sessionId, url: input.url, events: ['message.received'], active: true });
+      const [one, two] = [ds.createQueryRunner(), second.createQueryRunner()];
+      await Promise.all([one.connect(), two.connect()]);
+      await Promise.all([one.startTransaction(), two.startTransaction()]);
+      const waits: Array<Promise<unknown>> = [];
+      try {
+        await one.query(lock, [input.webhookId]);
+        await two.query(lock, [other.id]);
+        waits.push(settled(one.query(lock, [other.id])), settled(two.query(lock, [input.webhookId])));
+        // One of the two is aborted, which lets its locks go: the other then goes through.
+        const errors = (await Promise.all(waits)).filter(outcome => outcome !== undefined);
+
+        expect(errors).toHaveLength(1);
+        const [error] = errors;
+        expect(isDeadlock(error)).toBe(true);
+        expect(isCanceledStatement(error)).toBe(false);
+        expect(isTransientDbError(error)).toBe(true);
+        expect(isDatabaseError(error)).toBe(true);
+        expect(isDatabaseUnavailable(error)).toBe(true);
+      } finally {
+        await Promise.all([one.rollbackTransaction(), two.rollbackTransaction()]);
+        await Promise.all(waits);
+        await Promise.all([one.release(), two.release()]);
+      }
+    }, 15000);
+
+    it('reads a statement canceled past its time limit, while it waited for a lock, as one that changed nothing', async () => {
+      const [holder, waiter] = [ds.createQueryRunner(), second.createQueryRunner()];
+      await Promise.all([holder.connect(), waiter.connect()]);
+      await Promise.all([holder.startTransaction(), waiter.startTransaction()]);
+      try {
+        await holder.query(lock, [input.webhookId]);
+        await waiter.query(`SET LOCAL statement_timeout = '200ms'`);
+        const error = await settled(waiter.query(lock, [input.webhookId]));
+
+        expect(isCanceledStatement(error)).toBe(true);
+        expect(isDeadlock(error)).toBe(false);
+        expect(isDatabaseError(error)).toBe(true);
+        expect(isDatabaseUnavailable(error)).toBe(true);
+      } finally {
+        await Promise.all([holder.rollbackTransaction(), waiter.rollbackTransaction()]);
+        await Promise.all([holder.release(), waiter.release()]);
+      }
     });
   });
 });

@@ -50,12 +50,14 @@ import { paginate } from '../../common/utils/paginate';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/entities/audit-log.entity';
 import {
+  Capability,
   ChatScoped,
   CurrentApiKey,
   RequireRole,
   RequireUnscopedKey,
   SessionScoped,
 } from '../auth/decorators/auth.decorators';
+import { ApiKeyCapability, isCapabilityDenied } from '../auth/api-key-permissions';
 import { ChatScopeService } from '../auth/chat-scope.service';
 import { ApiKey, ApiKeyRole } from '../auth/entities/api-key.entity';
 import {
@@ -65,6 +67,7 @@ import {
   RECIPIENT_LOOKUP_503,
   SESSION_NOT_STARTED_400,
 } from '../../common/openapi/engine-status-responses';
+import { getRequestActor } from '../../common/services/request-context';
 
 /** The 400 the `:sessionId` pipe answers, as the routes that list it word it. */
 const SESSION_ID_400 = `The session id has characters other than letters, digits and hyphens, or is longer than ${MAX_SESSION_ID_LENGTH} characters`;
@@ -89,6 +92,7 @@ export class SessionController {
     return SessionResponseDto.fromEntity(session, loaded);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_CREATE)
   @Post()
   @RequireRole(ApiKeyRole.OPERATOR)
   // Creating a session has no existing session id for the class-level @SessionScoped fence to check,
@@ -104,7 +108,8 @@ export class SessionController {
   @ApiResponse({
     status: 403,
     description:
-      'Key lacks the OPERATOR role, is restricted to specific sessions, or set proxyUrl without the ADMIN role',
+      'Key lacks the OPERATOR role, is restricted to specific sessions, set proxyUrl without the ADMIN role, or set ' +
+      'proxyUrl or proxyType while blocked from sessions:proxy, or config while blocked from sessions:config',
   })
   @ApiResponse({
     status: 400,
@@ -124,6 +129,13 @@ export class SessionController {
     if (dto.proxyUrl && apiKey?.role !== ApiKeyRole.ADMIN) {
       throw new ForbiddenException('Setting proxyUrl requires an ADMIN key');
     }
+    // What PATCH :sessionId/proxy and PATCH :sessionId/config refuse a blocked key, creation must not set either.
+    if ((dto.proxyUrl || dto.proxyType) && isCapabilityDenied(apiKey, ApiKeyCapability.SESSIONS_PROXY)) {
+      throw new ForbiddenException(`API key is blocked from this capability (${ApiKeyCapability.SESSIONS_PROXY})`);
+    }
+    if (dto.config && isCapabilityDenied(apiKey, ApiKeyCapability.SESSIONS_CONFIG)) {
+      throw new ForbiddenException(`API key is blocked from this capability (${ApiKeyCapability.SESSIONS_CONFIG})`);
+    }
     const session = await this.sessionService.create(dto);
     await this.auditService.logInfo(AuditAction.SESSION_CREATED, {
       sessionId: session.id,
@@ -132,6 +144,7 @@ export class SessionController {
     return this.transformSession(session);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_READ)
   @Get()
   @ApiOperation({ summary: 'List all sessions' })
   @ApiResponse({
@@ -183,6 +196,7 @@ export class SessionController {
   }
 
   @ChatScoped('agnostic')
+  @Capability(ApiKeyCapability.SESSIONS_READ)
   @Get(':sessionId')
   @ApiOperation({ summary: 'Get session by ID' })
   @ApiParam({ name: 'sessionId', description: 'Session ID' })
@@ -199,6 +213,7 @@ export class SessionController {
     return this.transformSession(session, now);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_READ)
   @Get(':sessionId/config')
   @ApiOperation({ summary: 'Get the tunable configuration for a session' })
   @ApiParam({ name: 'sessionId', description: 'Session ID' })
@@ -213,6 +228,7 @@ export class SessionController {
     return this.sessionService.getConfig(id);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_CONFIG)
   @Patch(':sessionId/config')
   @RequireRole(ApiKeyRole.OPERATOR)
   @ApiOperation({
@@ -247,6 +263,7 @@ export class SessionController {
     return config;
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_PROXY)
   @Get(':sessionId/proxy')
   @RequireRole(ApiKeyRole.ADMIN)
   @RequireUnscopedKey()
@@ -264,6 +281,7 @@ export class SessionController {
     return this.sessionService.getProxy(id);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_PROXY)
   @Patch(':sessionId/proxy')
   // A session proxy carries all of the session's egress, including the gateway's fetches of
   // caller-supplied URLs, and its host is not checked against internal addresses: it is trusted
@@ -298,6 +316,7 @@ export class SessionController {
     return proxy;
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_LIFECYCLE)
   @Delete(':sessionId')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -321,7 +340,8 @@ export class SessionController {
       'The session could not be read, checked, claimed or recorded for the delete because the database did not ' +
       'answer (nothing is deleted; a delete whose record the database did not confirm may have been recorded, and ' +
       'repeating it is safe), or, on SQLite, another database transaction stayed open for 10 s before a delete ' +
-      'transaction (no further rows are removed). Retry the delete.',
+      'transaction (no further rows are removed), or, on PostgreSQL, a restore is replacing the database (nothing is ' +
+      'torn down or removed). Retry the delete.',
   })
   async delete(@Param('sessionId', SessionIdPipe) id: string): Promise<void> {
     const session = await this.sessionService.findOneForDelete(id);
@@ -332,6 +352,7 @@ export class SessionController {
     });
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_LIFECYCLE)
   @Post(':sessionId/start')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -372,7 +393,8 @@ export class SessionController {
     status: 503,
     description:
       'The gateway is shutting down, the session could not be checked (the database could not serve the read) or ' +
-      "claimed for this node (nothing was launched), or the engine's browser or socket connection died during " +
+      'claimed for this node, or, on PostgreSQL, a restore is running where the start would take over the session ' +
+      "from a lapsed node (nothing was launched), or the engine's browser or socket connection died during " +
       'launch and the one automatic retry failed too (no engine is left running); the start can be retried.',
   })
   @ApiResponse({
@@ -391,6 +413,7 @@ export class SessionController {
     return this.transformSession(session);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_LIFECYCLE)
   @Post(':sessionId/stop')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -423,7 +446,8 @@ export class SessionController {
     status: 503,
     description:
       'The database did not answer the read of the session, the check of whether another node holds it or the ' +
-      'write that records the stop, so nothing was stopped. A stop whose record the database did not confirm may ' +
+      'write that records the stop, or, on PostgreSQL, a restore is running where the stop would take over the ' +
+      'session from a lapsed node, so nothing was stopped. A stop whose record the database did not confirm may ' +
       'have been recorded, and repeating it is safe. Retry the stop.',
   })
   async stop(@Param('sessionId', SessionIdPipe) id: string): Promise<SessionResponseDto> {
@@ -435,6 +459,7 @@ export class SessionController {
     return this.transformSession(session);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_LIFECYCLE)
   @Post(':sessionId/logout')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -513,6 +538,7 @@ export class SessionController {
     return this.transformSession(session);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_LIFECYCLE)
   @Post(':sessionId/force-kill')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -546,6 +572,7 @@ export class SessionController {
     return this.transformSession(session);
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_PAIR)
   @Get(':sessionId/qr')
   @RequireRole(ApiKeyRole.OPERATOR)
   @ApiOperation({ summary: 'Get QR code for session authentication' })
@@ -562,12 +589,21 @@ export class SessionController {
   @ApiResponse({ status: 404, description: 'Session not found' })
   async getQRCode(@Param('sessionId', SessionIdPipe) id: string): Promise<QRCodeResponseDto> {
     const qrCode = await this.sessionService.getQRCode(id);
-    await this.auditService.logInfo(AuditAction.SESSION_QR_GENERATED, {
-      sessionId: id,
-    });
+    // A pairing client polls this route while its code is on screen: one row per code and reader, not per read.
+    // The reader is the key and address the row is stamped with, read from the same request context.
+    const actor = getRequestActor();
+    const reader = JSON.stringify([actor?.apiKeyId ?? null, actor?.ipAddress ?? null]);
+    if (this.sessionService.claimQrAudit(id, qrCode.qrCode, reader)) {
+      const row = await this.auditService.logInfo(AuditAction.SESSION_QR_GENERATED, {
+        sessionId: id,
+      });
+      // The insert failed (logged, never thrown): the reader is not on record yet, so its next read tries again.
+      if (row === null) this.sessionService.releaseQrAudit(id, qrCode.qrCode, reader);
+    }
     return qrCode;
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_PAIR)
   @Post(':sessionId/pairing-code')
   @RequireRole(ApiKeyRole.OPERATOR)
   @ApiOperation({
@@ -604,6 +640,7 @@ export class SessionController {
   // Shares a Path Item with GroupController's POST on the same route — one parameter name for the
   // one positional segment, or the contract splits it into two entries.
   @ChatScoped('filtered')
+  @Capability(ApiKeyCapability.GROUPS_READ)
   @Get(':sessionId/groups')
   @ApiOperation({ summary: 'Get all groups for a session' })
   @ApiParam({ name: 'sessionId', description: 'Session ID' })
@@ -638,11 +675,13 @@ export class SessionController {
   ): Promise<{ id: string; name: string; linkedParentJID?: string | null }[]> {
     // Filtered before paging, as getChats is, so a chat-restricted key sees only its groups and
     // never a short window while an allowed group sat just past it.
-    const visible = await this.chatScope.filter(apiKey, await this.sessionService.listGroups(id), g => g.id);
-    return paginate(visible, limit ? parseInt(limit, 10) : undefined, offset ? parseInt(offset, 10) : undefined);
+    const skip = offset ? parseInt(offset, 10) : undefined;
+    const visible = await this.chatScope.filter(apiKey, await this.sessionService.listGroups(id, skip), g => g.id);
+    return paginate(visible, limit ? parseInt(limit, 10) : undefined, skip);
   }
 
   @ChatScoped('filtered')
+  @Capability(ApiKeyCapability.CHATS_READ, ApiKeyCapability.MESSAGES_READ)
   @Get(':sessionId/chats')
   @ApiOperation({ summary: 'Get active chats for a session' })
   @ApiParam({ name: 'sessionId', description: 'Session ID' })
@@ -679,6 +718,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/read')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -712,6 +752,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.MESSAGES_SEND)
   @Post(':sessionId/presence/subscribe')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -746,6 +787,7 @@ export class SessionController {
     return { success: true };
   }
 
+  @Capability(ApiKeyCapability.MESSAGES_SEND)
   @Put(':sessionId/presence')
   @RequireRole(ApiKeyRole.OPERATOR)
   @ApiOperation({
@@ -790,6 +832,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_READ)
   @Get(':sessionId/presence/:chatId')
   @RequireRole(ApiKeyRole.VIEWER)
   @ApiOperation({
@@ -826,6 +869,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/unread')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -858,6 +902,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.MESSAGES_DELETE)
   @Delete(':sessionId/chats/:chatId/messages')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -895,6 +940,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/archive')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -927,6 +973,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/mute')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -964,6 +1011,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/pin')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -999,6 +1047,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.CHATS_MANAGE)
   @Post(':sessionId/chats/delete')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -1035,6 +1084,7 @@ export class SessionController {
   }
 
   @ChatScoped('fenced')
+  @Capability(ApiKeyCapability.MESSAGES_SEND)
   @Post(':sessionId/chats/typing')
   @RequireRole(ApiKeyRole.OPERATOR)
   @HttpCode(HttpStatus.OK)
@@ -1057,6 +1107,7 @@ export class SessionController {
     return { success: true };
   }
 
+  @Capability(ApiKeyCapability.SESSIONS_READ)
   @Get('stats/overview')
   @ApiOperation({
     summary: 'Get session statistics for multi-session monitoring',

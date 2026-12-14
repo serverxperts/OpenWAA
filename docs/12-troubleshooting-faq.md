@@ -204,6 +204,28 @@ setting. If you are behind a TLS proxy, ignore that warning — the directive is
 > `docker-compose.yml` has none; see the nginx example in 12.8), which serves the dashboard over
 > HTTPS and makes the upgrade a no-op.
 
+### Issue: Signed in to the dashboard, back at the login form
+
+**Symptoms:**
+
+- The key is accepted, then the login form says the browser did not keep the session cookie
+- DevTools → Network shows `POST /api/auth/session` answering `200` and the requests after it answering `401`
+
+**Cause:** The dashboard signs in by exchanging the key for the `openwa_session` cookie, which is
+`HttpOnly; SameSite=Strict`. A browser does not store such a cookie from another site's response, so a
+dashboard built with `VITE_API_URL` pointing at an API on another site (another registrable domain, or
+`localhost` against `127.0.0.1`) never holds a usable session. The same happens whenever the browser
+refuses the cookie: third-party cookies blocked, or a `Secure` cookie on a page served over plain HTTP.
+
+**Solution:**
+
+- Serve the dashboard from the gateway itself (the bundled UI is same-origin), or keep the dashboard
+  and the API on the same site (`dashboard.example.com` and `api.example.com`) and list the
+  dashboard's origin in `CORS_ORIGINS`.
+- Open the dashboard under the host name its build points at: `localhost` and `127.0.0.1` are
+  different sites.
+- Over plain HTTP, leave `DASHBOARD_SESSION_COOKIE_SECURE` unset or `false`.
+
 ### Issue: Session Won't Connect
 
 **Symptoms:**
@@ -277,7 +299,7 @@ initialization deadline, without it.
 
 **Cause:** WhatsApp added a passkey (WebAuthn) step to its companion linking handshake for some
 accounts. That step is enforced server-side inside the linking frames, which live in the engine
-libraries; neither whatsapp-web.js 1.34.8 nor Baileys 7.0.0-rc14 implements it, and OpenWA passes the
+libraries; neither whatsapp-web.js 1.34.8 nor Baileys 7.1.1 implements it, and OpenWA passes the
 QR string and the pairing-code request straight through to those libraries. There is no OpenWA-side
 fix, and nothing on the client side changes the outcome: switching engine, using a pairing code instead
 of a QR, or presenting a different client identity (`BAILEYS_BROWSER_NAME` or otherwise) all end at the
@@ -316,7 +338,7 @@ keeps the name it was paired with until it is re-linked. See the phone-number pa
 - From the fifth attempt, `lastError` on `GET /api/sessions/{sessionId}` names the same stage
 
 **What a first login does:** once the link is accepted the device logs in on a new connection.
-WhatsApp confirms the login, and the engine then generates its pre-keys (812 with Baileys 7.0.0-rc14),
+WhatsApp confirms the login, and the engine then generates its pre-keys (812 with Baileys 7.1.1),
 writes each one to the session's auth directory with a flush to disk, uploads them in one request of
 about 40 KB and activates the connection. Only then is the session `ready`. On a healthy host all of
 that takes a few seconds; Baileys gives the pre-key step 30. The `stage` on the drop line says how far
@@ -590,7 +612,7 @@ custom container that drops the `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` setup or th
 
 **Cause D — Debian 12 OS Chromium SIGTRAP in non-root Pods.**
 If `Code: null` happens on Kubernetes, and the host kernel logs or `dmesg` shows `Trace/breakpoint trap (core dumped)` with exit code 133, the underlying Debian 12 OS `chromium` package has crashed due to strict non-root or seccomp constraints (even with `--no-zygote` or `Unconfined` seccomp).
-_Fix:_ On amd64, do not use the `chromium` package from Debian's `apt` — it SIGTRAPs under strict non-root/seccomp. Instead, download Chrome for Testing via Puppeteer during the Docker build (`./node_modules/.bin/puppeteer browsers install 'chrome@158.0.8127.88'`) and point `PUPPETEER_EXECUTABLE_PATH` to it. (arm64 keeps Debian's `chromium`, which ships a native arm64 binary, by choice: Chrome for Testing publishes linux-arm64 builds only from 153, and the image has not moved arm64 to one.) The official `Dockerfile` implements this mixed approach.
+_Fix:_ On amd64, do not use the `chromium` package from Debian's `apt` — it SIGTRAPs under strict non-root/seccomp. Instead, download Chrome for Testing during the Docker build (`https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip`), check it against the sha256 the official `Dockerfile` pins, unzip it, and point `PUPPETEER_EXECUTABLE_PATH` to its `chrome-linux64/chrome`. (arm64 keeps Debian's `chromium`, which ships a native arm64 binary, by choice: Chrome for Testing publishes linux-arm64 builds only from 153, and the image has not moved arm64 to one.) The official `Dockerfile` implements this mixed approach.
 
 **Quick triage:** run `docker stats openwa-api`, click **Start**, and watch which resource spikes toward its
 limit the instant before the failure — that tells you A vs B. If neither moves and you see the crashpad
@@ -623,10 +645,11 @@ the session card) carries a short form of it, so the pointer survives without re
 of a profile a newer Chrome has opened, and that is where whatsapp-web.js keeps the WhatsApp login: every
 previously linked session starts at a QR code instead of reconnecting, the log names no cause (0.23.3 and
 0.23.4 log only a generic `relink_required` warning), and upgrading again does not bring the pairing back. On
-amd64 this follows a rollback from 0.31.0 or later (Chrome for Testing 158) to 0.30.3 or earlier,
+amd64 this follows a rollback from 0.37.0 or later (Chrome for Testing 159) to 0.36.0 or earlier, from 0.31.0 or later (158) to 0.30.3 or earlier,
 from 0.29.0 or later (157) to 0.28.0 or earlier, from 0.26.0 or later (156) to 0.25.0 or earlier, and from 0.23.5 or later to 0.23.4 or earlier (146); on arm64, a rollback to an image built with an older Debian
 chromium major; on a source install without `PUPPETEER_EXECUTABLE_PATH`, a rollback across the Puppeteer
-25.17.0 update, which moved the Chrome it downloads from 156 to 157. Restoring `sessions/` from a backup taken before the first start on the newer image keeps the
+25.17.0 update, which moved the Chrome it downloads from 156 to 157, or across the 25.19.0 update, which
+moved it from 157 to 158. Restoring `sessions/` from a backup taken before the first start on the newer image keeps the
 pairing (see the upgrade runbook's rollback in docs/11); without one, scan a new QR.
 
 **Fix:** delete the affected session's profile dir and start the session again to scan a new QR. The
@@ -772,14 +795,14 @@ wait for a QR scan, a login WhatsApp never answered and a session that had been 
 The line therefore also carries `stage`, how far that connection had got, and `aliveMs`, how long it
 had existed:
 
-| `stage`             | The connection closed                                                                                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connecting`        | before the connection to WhatsApp opened (no network, a failing DNS or proxy, a refused upgrade, the connecting deadline); the login was never sent                    |
-| `registration`      | while the session waited for a QR scan or a pairing code                                                                                                               |
-| `linked`            | right after the link was accepted                                                                                                                                      |
-| `login_unconfirmed` | before WhatsApp confirmed a linked device's login                                                                                                                      |
-| `login_confirmed`   | after WhatsApp confirmed the login and before the session opened; in between the engine stores and uploads its pre-keys (812 on a first login with Baileys 7.0.0-rc14) |
-| `open`              | after the session had opened                                                                                                                                           |
+| `stage`             | The connection closed                                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connecting`        | before the connection to WhatsApp opened (no network, a failing DNS or proxy, a refused upgrade, the connecting deadline); the login was never sent               |
+| `registration`      | while the session waited for a QR scan or a pairing code                                                                                                          |
+| `linked`            | right after the link was accepted                                                                                                                                 |
+| `login_unconfirmed` | before WhatsApp confirmed a linked device's login                                                                                                                 |
+| `login_confirmed`   | after WhatsApp confirmed the login and before the session opened; in between the engine stores and uploads its pre-keys (812 on a first login with Baileys 7.1.1) |
+| `open`              | after the session had opened                                                                                                                                      |
 
 The restart WhatsApp asks for once it has accepted a link (close `515`) is expected, and is logged on
 its own as `Baileys link accepted; restarting the connection as WhatsApp asked`
@@ -881,18 +904,14 @@ not recognise: see "Session stuck at `action_required`" above.
 - Startup logs contain `The installed whatsapp-web.js is missing N of OpenWA's install-time patches: …`,
   or the same line naming `@whiskeysockets/baileys`
 - One capability fails while everything around it works: an unnamed `500` from a single route,
-  a status media send that never arrives, an app-state
-  resync that never settles
-- On Baileys, the process exits with `TypeError: terminated` some seconds after an
-  `Inbound media download passed MEDIA_DOWNLOAD_TIMEOUT_MS` warning (the media-stream patch is missing)
-- On Baileys, the log repeats `Baileys connection dropped; reconnecting` with `statusCode=500` and
+  or a status media send that never arrives
+- On Baileys, the log can repeat `Baileys connection dropped; reconnecting` with `statusCode=500` and
   `reason=Stream Errored (ack)` about every 50 minutes, and the account may stop receiving until the
   session is restarted (the status-ack patch is missing)
-- On Baileys, contact statuses never reach the status list of an account that receives them as
-  `<status>` stanzas (the status-ack patch is missing, or is the 0.30.1 revision, which only
-  acknowledged them)
+- On whatsapp-web.js, a session that is not linked yet never shows a QR code, and the start fails with
+  `auth timeout` (the login-route patch is missing)
 
-**Cause:** OpenWA applies fourteen exact source transforms to its engine libraries at install time
+**Cause:** OpenWA applies fifteen exact source transforms to its engine libraries at install time
 (docs/29 §29.3). The Docker image runs them without `--best-effort`, so a source shape a patcher
 cannot recognise fails the image build. Source installs run the Puppeteer compatibility transform
 without best-effort too, because browser teardown depends on it. The other transforms use
@@ -913,15 +932,15 @@ node scripts/patch-wwebjs-media-id.js
 
 If a patcher answers with an unsupported-shape error instead of applying, the installed library has
 moved and the transform needs re-evaluating against it. Reinstalling will not help; open an issue
-quoting the message it printed. The one exception is `patch-baileys-pairing.js` saying the backport
-was cut short: an interrupted install left it half applied, and reinstalling `@whiskeysockets/baileys`
+quoting the message it printed. The exceptions are `patch-baileys-pairing.js` or
+`patch-baileys-sync-actions.js` saying the patch was cut short, and `patch-baileys-status-ack.js` saying
+the tree carries the patch in another shape than the one it writes: an interrupted install or an earlier
+version of the patch left it that way, and reinstalling `@whiskeysockets/baileys`
 (`rm -rf node_modules/@whiskeysockets/baileys && npm ci`) is the fix.
 
-> A patch that never applied is not fatal on its own, with two exceptions: without
-> `patch-baileys-media-stream.js`, a Baileys media download abandoned at `MEDIA_DOWNLOAD_TIMEOUT_MS` or
-> the byte cap can end the process with `TypeError: terminated`, and without
+> A patch that never applied is not fatal on its own, with one exception: without
 > `patch-baileys-status-ack.js`, an account that WhatsApp sends contact statuses to as `<status>`
-> stanzas drops its connection about every 50 minutes and stores none of them. Every other patch
+> stanzas can drop its connection about every 50 minutes. Every other patch
 > affects only the capability it repairs and the rest of the gateway runs normally, which is why this
 > is easy to misread as a bug in one route.
 
@@ -966,6 +985,41 @@ above, not as a default worth pre-emptively setting.
 > fires after 1 ms instead, so every command in the launch handshake fails with this same error and
 > the browser never starts.
 
+A probe that answers alive but takes 5 s or more is logged (`action: watchdog_probe_slow`, with
+`durationMs`), one line per slow probe. The time is measured in the gateway, so a busy page and a
+busy gateway process both show in it. A probe that fails while the gateway itself was held up for
+5 s or more in total (a long synchronous database read, a suspended host) is not counted against the
+session; it is logged as `action: watchdog_probe_inconclusive`, with `heldMs`.
+
+The probe cannot see a session that answers but receives its inbound messages late. That shows when the
+messages arrive: the first that reaches the gateway more than 60 s after it was sent is logged at once
+(`action: inbound_message_late`, with `lagSeconds`), and any others of the following 60 s as one line when
+that minute ends (`action: inbound_messages_late`, with `count` and `maxLagSeconds`), so a long burst costs
+two lines a minute. Messages sent before the page was last ready, the backlog of every start and reload,
+are not counted, nor is one that arrived unreadable and was delivered once decrypted. The lag compares
+WhatsApp's timestamp with the host clock, so a host clock more than a minute fast reports every message.
+
+From the moment the session is ready, WhatsApp Web's own connection state is logged on every change
+(`action: wa_state_changed`, with `state`); the states while the page loads or waits for a QR scan or a
+pairing code are not.
+A reconnect logs `OPENING`, a brief `PAIRING`, then `CONNECTED`; `PAIRING` there is a step of the reconnect
+and does not ask for the device to be linked again. The state can change while the session status stays
+`ready`. Late messages next to such lines mean the connection dropped and came back. Late messages with no
+state line in the gap mean the page held them while connected, or the gateway took them late: the lag is
+taken when the gateway handles a message, so a stalled gateway process shows the same way.
+
+One cause of a page holding messages is the browser's storage. Chrome for Testing keeps the IndexedDB of a
+new profile in SQLite, where one write transaction blocks every other write of the same database, so one
+long write inside WhatsApp Web holds inbound messages back for every chat. OpenWA starts a new browser
+profile on LevelDB instead, by appending `--enable-features=IdbSqliteOnDiskRollout:stage/UseLevelDbForNewStores`
+to the browser flags unless `PUPPETEER_ARGS` names an `IdbSqlite` feature itself or the profile already
+holds a SQLite store (`Default/IndexedDB/https_web.whatsapp.com_0/` in its profile, where LevelDB uses
+`https_web.whatsapp.com_0.indexeddb.leveldb/`). Such a profile, a session linked before this, keeps its
+store until it is logged out and linked again, which starts a new profile. It gets no flag because Chrome
+for Testing 156 deletes an existing SQLite store when given that stage, which logs the session out. For the
+same reason, do not turn the feature off with `--disable-features=IdbSqliteOnDiskRollout`: the browser then
+deletes the existing store on start.
+
 ### Issue: Media Upload Fails
 
 **Symptoms:**
@@ -975,11 +1029,14 @@ above, not as a default worth pre-emptively setting.
 - Upload timeout
 - A send with a `url` answers `400` `Destination address is not allowed` for an address that is public
 
-**A `url` that redirects:** that text is also what a `url` gets when it answers with a redirect (`3xx`, such as http to
-https, a CDN or a link shortener). Redirects are never followed, and `SSRF_ALLOWED_HOSTS` does not lift the refusal: send
-the address the redirect leads to. On a send, a status post, a picture, a group picture, a conversion or a bulk item, the
-server log line `Outbound media fetch blocked by SSRF guard` names the reason, and `Refusing to follow redirect from <url>`
-is a redirect.
+**A `url` that redirects:** OpenWA follows a redirect (`3xx`, such as http to https, a CDN or an attachment store) up to
+five hops and checks every hop as it checks the first URL, so a redirect that leads to a public address works. A hop to a
+blocked address answers `400` `Destination address is not allowed`; a host named in `SSRF_ALLOWED_HOSTS` is exempt from
+that check at any hop. A chain of more than five hops, a hop from `https` to `http` (unless
+`PLUGIN_DOWNLOAD_ALLOW_INSECURE_REDIRECTS=true`) and a redirect to a URL with credentials answer `400` `Media URL
+redirect refused`. These rules apply to sends, status posts, pictures, group pictures, conversions and bulk items. The
+server log line `Outbound media fetch blocked by SSRF guard` names a blocked address, and `Media redirect refused` names
+the other cases.
 
 **Solutions:**
 
@@ -1291,12 +1348,11 @@ lsof ./data/openwa.sqlite
 # scripts/backup.sh
 docker exec <container> ps aux
 
-# Check WAL mode
+# Check the journal mode
 sqlite3 ./data/openwa.sqlite "PRAGMA journal_mode;"
-# Default is: delete (rollback journal) — OpenWA does not force WAL
-
-# Optionally enable WAL mode to reduce writer/reader lock contention
-sqlite3 ./data/openwa.sqlite "PRAGMA journal_mode=WAL;"
+# Default is: wal. OpenWA sets it on every open, so readers do not wait on a writer; it answers delete
+# only with SQLITE_JOURNAL_MODE=DELETE (the opt-out for network filesystems), or when the filesystem
+# cannot hold WAL (the boot log then warns with the mode in effect)
 ```
 
 There is no `DATABASE_SQLITE_BUSY_TIMEOUT`-style env knob — both SQLite connections wait a
@@ -1315,7 +1371,7 @@ flowchart TD
     D -->|Yes| C
     D -->|No| E[Optimize SQLite]
 
-    E --> E1[Enable WAL mode]
+    E --> E1[Keep the default WAL mode]
 ```
 
 ### Issue: Database Migration Failed
@@ -1622,7 +1678,7 @@ retention/encryption to completed archives externally; see the [backup and resto
 
 **Q: I lost the admin API key. How do I get back in?**
 
-> A: Keys are stored hashed, so the database cannot give it back. Try the key in `data/.api-key` (or `BOOTSTRAP_KEY_FILE`), or the `API_MASTER_KEY` value set when the key table was last seeded, which still works while that key is an active, unscoped ADMIN key. Failing that, use another unscoped ADMIN key to mint a replacement. With neither, stop the instance and write a new key's hash into the lost key's row in the main database, which keeps every other key working. The steps are in [Recovering a lost admin key](./04-security-design.md#recovering-a-lost-admin-key).
+> A: Keys are stored hashed, so the database cannot give it back. Try the key in `data/.api-key` (or `BOOTSTRAP_KEY_FILE`), or the `API_MASTER_KEY` value set when the key table was last seeded, which still works while that key is an active, unscoped ADMIN key. Failing that, use another unscoped ADMIN key that blocks no capability to mint a replacement. With neither, stop the instance and write a new key's hash into the lost key's row in the main database, which keeps every other key working. The steps are in [Recovering a lost admin key](./04-security-design.md#recovering-a-lost-admin-key).
 
 **Q: The key from `data/.api-key` is refused with `Invalid API key`. What is wrong?**
 
@@ -1661,6 +1717,7 @@ available_events:
   - presence.update # A subscribed chat's presence changed (Baileys only; the subscribe route answers 501 on whatsapp-web.js; payload: sessionId, chatId, participants, groupOnlineCount)
   - event.response # A guest answered a WhatsApp event invitation (Baileys only; payload: sessionId, eventMessageId, chatId, responderId, response, responseMessageId, timestamp)
   - poll.vote # A voter selected or cleared options on a poll (Baileys requires the poll creation message in the session store; payload: sessionId, pollMessageId, chatId, voterId, selectedOptions, pollName, timestamp, timestampMs)
+  - chat.update # A chat was muted, unmuted, archived or unarchived (payload: sessionId, chatId, muted, muteExpiration, archived, changedAt)
   - call.accepted # A ringing call was answered (Baileys only; payload: sessionId, callId, from, outcome, isVideo, isGroup, timestamp)
   - call.rejected # A ringing call was declined (Baileys only)
   - call.missed # A ringing call was never picked up (Baileys only)

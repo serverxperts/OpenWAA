@@ -65,6 +65,46 @@ test('no socket is opened without an active session actor id', () => {
   }
 });
 
+test('no socket is opened when the active key blocks events:read, and the feed reads as unavailable', async () => {
+  const { createElement } = await import('react');
+  const { RoleContext } = await import('./useRole.tsx');
+  const value = {
+    role: 'admin' as const,
+    setRole: () => undefined,
+    isAdmin: true,
+    isOperator: false,
+    isViewer: false,
+    canWrite: true,
+    deniedPermissions: ['events:read'],
+    setDeniedPermissions: () => undefined,
+    engineType: 'baileys',
+    setEngineType: () => undefined,
+    scoped: false,
+    setScoped: () => undefined,
+    apiKeyId: 'key-ws-1',
+    setApiKeyId: () => undefined,
+  };
+  let hookResult!: ReturnType<typeof useWebSocket>;
+
+  function Probe() {
+    hookResult = useWebSocket();
+    return null;
+  }
+
+  rtl.render(createElement(RoleContext.Provider, { value }, createElement(Probe)));
+  assert.equal(lastIoCall(), null);
+  // Nothing is pushed to this key, so the page must say it is not live rather than wait for a feed that never comes.
+  assert.equal(hookResult.isConnected, false);
+  assert.equal(hookResult.connectionFailed, true);
+
+  // The page's retry has nothing to dial: it is told to read again what it holds, as after a rejoin.
+  const rejoinsBefore = hookResult.rejoins;
+  rtl.act(() => hookResult.reconnect());
+  assert.equal(lastIoCall(), null, 'the retry dialled a socket for a key that blocks events:read');
+  assert.equal(hookResult.rejoins, rejoinsBefore + 1);
+  assert.equal(hookResult.connectionFailed, true);
+});
+
 test('a RoleContext sessionEpoch bump reconnects a server-disconnected socket even when apiKeyId is unchanged', async () => {
   const { createElement, useState } = await import('react');
   const { RoleContext } = await import('./useRole.tsx');
@@ -322,6 +362,35 @@ test('a waiting retry of one subscription outlasts a new subscribe of other even
   result.current.unsubscribe('s1');
   rtl.act(() => mock.timers.tick(600_000));
   assert.equal(subscribeFrames(socket).length, 4, 'a retry of a session left went out');
+});
+
+test('leaving some events of a session names them, and drops only the waiting retries that name one of them', () => {
+  holdConnect();
+  const { result } = rtl.renderHook(() => useWebSocket());
+  const socket = lastSocket();
+  assert.ok(socket, 'expected the hook to open a socket');
+  rtl.act(() => socket.receive('connect'));
+  mock.timers.enable({ apis: ['setTimeout'] });
+
+  result.current.subscribe('s1', SESSION_FEED);
+  result.current.subscribe('s1', MESSAGE_FEED);
+  rtl.act(() => {
+    for (const frame of subscribeFrames(socket)) {
+      socket.receive('message', { type: 'error', code: 'INTERNAL_ERROR', requestId: frame.requestId });
+    }
+  });
+  result.current.unsubscribe('s1', ['message.sent']);
+  assert.deepEqual(
+    socket.emitted.map(frame => withoutRequestId(frame.args[0])).filter(frame => frame.type === 'unsubscribe'),
+    [{ type: 'unsubscribe', sessionId: 's1', events: ['message.sent'] }],
+  );
+  rtl.act(() => mock.timers.tick(60_000));
+  assert.deepEqual(
+    subscribeFrames(socket)
+      .slice(2)
+      .map(frame => frame.events?.join(',')),
+    [SESSION_FEED.join(',')],
+  );
 });
 
 // The gateway meters every frame of a key, across all of its sockets, at 120 at once and then 60 a second. A frame
@@ -688,4 +757,46 @@ test('one join and two later failures of three sends in flight are reported once
     resetSocketDouble();
   }
   assert.deepEqual(outcomes, expected);
+});
+
+test('a chat.update frame reaches the page with the state it names, and one without that state is dropped', () => {
+  holdConnect();
+  const updates: unknown[] = [];
+  const events = { onChatUpdate: (event: unknown) => updates.push(event) };
+  rtl.renderHook(() => useWebSocket(events));
+  const socket = lastSocket();
+  assert.ok(socket, 'expected the hook to open a socket');
+  rtl.act(() => socket.receive('connect'));
+  const push = (data: Record<string, unknown>) =>
+    rtl.act(() =>
+      socket.receive('message', {
+        type: 'event',
+        timestamp: '2026-12-08T00:00:00.000Z',
+        payload: { event: 'chat.update', sessionId: 's1', data },
+      }),
+    );
+
+  push({ chatId: '15550001111@c.us', muted: true, muteExpiration: 0, archived: false, changedAt: 1_786_000_000_001 });
+  push({ chatId: '15550001111@c.us', muted: false, muteExpiration: 'soon', archived: true, changedAt: 'now' });
+  push({ chatId: '15550001111@c.us', muted: 'yes', archived: false });
+  push({ chatId: '', muted: false, archived: false });
+  push({ muted: false, archived: false });
+  assert.deepEqual(updates, [
+    {
+      sessionId: 's1',
+      chatId: '15550001111@c.us',
+      muted: true,
+      muteExpiration: 0,
+      archived: false,
+      changedAt: 1_786_000_000_001,
+    },
+    {
+      sessionId: 's1',
+      chatId: '15550001111@c.us',
+      muted: false,
+      muteExpiration: undefined,
+      archived: true,
+      changedAt: undefined,
+    },
+  ]);
 });

@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { POLL_MAX_OPTIONS, POLL_TEXT_MAX_LENGTH } from './message-mapper';
 import {
+  extractBaileysAlbum,
+  extractBaileysHdCopy,
   BaileysBodyContent,
   BaileysContextContent,
   BaileysIncomingFields,
@@ -1366,7 +1370,7 @@ describe('storedKeyInChatPersisted', () => {
 });
 
 /**
- * Baileys 7.0.0-rc14 `getContentType` (lib/Utils/messages.js), copied because the library is ESM-only and stubbed here:
+ * Baileys 7.1.1 `getContentType` (lib/Utils/messages.js), copied because the library is ESM-only and stubbed here:
  * the first key that is `conversation` or contains `Message`, except senderKeyDistributionMessage, by name.
  */
 const libraryContentType: ContentTypeLib['getContentType'] = content =>
@@ -1730,6 +1734,20 @@ describe('what is no message of its own', () => {
       expect(countedMessageKind(wire({ conversation: 'hi' }), notReal)).toBeUndefined();
     });
 
+    it('counts a comment the library decrypted as none of its own, so a flush of two leaves the chat without them', () => {
+      // The library replaces the encrypted comment of a flush by its decrypted copy under the same key, and its unread
+      // count took the encrypted one. The adapter drops the copy as it dropped the original, so neither is a message.
+      const comment = wire(
+        { conversation: 'nice' },
+        { commentMetadata: { commentParentKey: { remoteJid: CHAT_ID, id: 'POST1' } } },
+      );
+      expect(countedMessageKind(comment, lib)).toBe('noContent');
+      expect(countedMessageKind(wire({ conversation: 'nice' }), lib)).toBe('content');
+
+      // Two comments in one flush: the update ends in the encrypted one, with the count of both.
+      expect(withoutNonContentOnlyFlush(raised({ encCommentMessage: {} }, 2), lib, 2)).toBeUndefined();
+    });
+
     it('files a message under the chat the library gives its update', () => {
       expect(countedChatId({ remoteJid: CHAT_ID, fromMe: false }, lib)).toBe(CHAT_ID);
       expect(countedChatId({ remoteJid: '628111@c.us', fromMe: false }, lib)).toBe(CHAT_ID);
@@ -1889,5 +1907,79 @@ describe('what is no message of its own', () => {
         }).isLidSender,
       ).toBeUndefined();
     });
+  });
+});
+
+describe('the associations a Baileys message names', () => {
+  // proto.MessageAssociation.AssociationType, by value: the library is mocked under jest (see the first test).
+  // Since Baileys 7.1, the generated protobuf bindings live in `protococktail` (WAProto/index.d.ts re-exports it).
+  const AssociationType = { UNKNOWN: 0, MEDIA_ALBUM: 1, HD_VIDEO_DUAL_UPLOAD: 5, HD_IMAGE_DUAL_UPLOAD: 10 };
+  const association = (associationType: number, id = 'PARENT') => ({
+    messageContextInfo: { messageAssociation: { associationType, parentMessageKey: { id } } },
+  });
+  const albumPhoto = { imageMessage: {}, ...association(AssociationType.MEDIA_ALBUM) };
+  // The shape an HD copy arrives in: wrapped, with its association to the standard-quality message beside the wrapper.
+  const hdCopy = (type = AssociationType.HD_IMAGE_DUAL_UPLOAD, id = 'STANDARD') => ({
+    associatedChildMessage: { message: { imageMessage: {} } },
+    ...association(type, id),
+  });
+  /** The envelope a disappearing chat puts around any message. */
+  const disappearing = (message: object) => ({ ephemeralMessage: { message } });
+  const read = (message: object) => message as proto.IMessage;
+  const neutral = (extra: Partial<BaileysIncomingFields>) =>
+    buildIncomingMessageFromBaileys({
+      id: 'P1',
+      remoteJid: '628111@s.whatsapp.net',
+      fromMe: false,
+      body: '',
+      contentType: 'imageMessage',
+      timestamp: 1_700_000_000,
+      ...extra,
+    });
+
+  it("uses the values the installed library's proto declares", () => {
+    const types = readFileSync(join(__dirname, '../../../node_modules/protococktail/index.d.ts'), 'utf8').match(
+      /enum AssociationType \{[^}]*\}/,
+    )?.[0];
+
+    for (const [name, value] of Object.entries(AssociationType)) {
+      expect(types).toMatch(new RegExp(String.raw`\b${name} = ${value},`));
+    }
+  });
+
+  it("maps a photo's MEDIA_ALBUM association to the album id, with no index, in or out of an envelope", () => {
+    expect(extractBaileysAlbum(read(albumPhoto))).toEqual({ id: 'PARENT' });
+    expect(extractBaileysAlbum(read(disappearing(albumPhoto)))).toEqual({ id: 'PARENT' });
+  });
+
+  it.each([
+    ['a photo', AssociationType.HD_IMAGE_DUAL_UPLOAD],
+    ['a video', AssociationType.HD_VIDEO_DUAL_UPLOAD],
+  ])('names the message the HD copy of %s copies, in or out of an envelope', (_label, type) => {
+    expect(extractBaileysHdCopy(read(hdCopy(type)))).toBe('STANDARD');
+    expect(extractBaileysHdCopy(read(disappearing(hdCopy(type))))).toBe('STANDARD');
+  });
+
+  it('gives an HD copy no album id, and an album photo no copy', () => {
+    expect(extractBaileysAlbum(read(hdCopy()))).toBeUndefined();
+    expect(extractBaileysAlbum(read(disappearing(hdCopy())))).toBeUndefined();
+    expect(extractBaileysHdCopy(read(albumPhoto))).toBeUndefined();
+  });
+
+  it('ignores every other association, one that names no parent, and a message with none', () => {
+    for (const message of [
+      { imageMessage: {}, ...association(AssociationType.UNKNOWN) },
+      { imageMessage: {}, ...association(AssociationType.MEDIA_ALBUM, '') },
+      hdCopy(AssociationType.HD_IMAGE_DUAL_UPLOAD, ''),
+      { conversation: 'hi' },
+    ]) {
+      expect(extractBaileysAlbum(read(message))).toBeUndefined();
+      expect(extractBaileysHdCopy(read(message))).toBeUndefined();
+    }
+  });
+
+  it('carries both onto the neutral message', () => {
+    expect(neutral({ album: { id: 'PARENT' } }).album).toEqual({ id: 'PARENT' });
+    expect(neutral({ hdCopyOf: 'STANDARD' }).hdCopyOf).toBe('STANDARD');
   });
 });

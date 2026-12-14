@@ -47,6 +47,7 @@ const build = (
   sentToday = 0,
   session: Session | null = sessionAged(0),
   chat: { hasHistory?: boolean; coldToday?: number } = {},
+  projector?: unknown,
 ): Harness => {
   const count = jest.fn().mockResolvedValue(sentToday);
   const findOne = jest.fn().mockResolvedValue(session);
@@ -67,11 +68,21 @@ const build = (
       key === 'sendPacing' ? { ...computeSendPacingConfig({}), enabled: true, ...config } : undefined,
   } as unknown as ConfigService;
   const audit = { logWarn: jest.fn().mockResolvedValue(null), logInfo: jest.fn().mockResolvedValue(null) };
+  // No stored pairing of chat spellings.
+  const manager = {
+    getRepository: () => ({
+      find: jest.fn().mockResolvedValue([]),
+      existsBy: jest.fn().mockResolvedValue(false),
+      upsert: jest.fn(),
+    }),
+  };
   const service = new SendPacingService(
-    { count, exists, createQueryBuilder } as unknown as Repository<Message>,
+    { count, exists, createQueryBuilder, manager } as unknown as Repository<Message>,
     { findOne } as unknown as Repository<Session>,
     configService,
     audit as unknown as ConstructorParameters<typeof SendPacingService>[3],
+    undefined,
+    projector as ConstructorParameters<typeof SendPacingService>[5],
   );
   return { service, count, findOne, audit, exists };
 };
@@ -187,6 +198,36 @@ describe('SendPacingService', () => {
       // Until the next UTC midnight — never zero, or a client would retry immediately in a loop.
       expect(body.retryAfterSeconds).toBeGreaterThan(0);
       expect(body.retryAfterSeconds).toBeLessThanOrEqual(86_400);
+    });
+  });
+
+  describe('a session whose row is gone', () => {
+    it('drops its breaker, admission hold and group tally when the projector forgets it, and no other, session', async () => {
+      let forget!: (sessionId: string) => void;
+      const projector = {
+        recoveryQueue: () => undefined,
+        onForgetSession: (listener: (sessionId: string) => void) => {
+          forget = listener;
+        },
+      };
+      const { service } = build({ breakerThreshold: 1, warmupSchedule: [1000] }, 0, sessionAged(0), {}, projector);
+      const kept = service as unknown as {
+        holds: Map<string, unknown>;
+        groupReachoutTally: Map<string, unknown>;
+      };
+      for (const id of ['s1', 's2']) {
+        service.recordSendFailure(id);
+        kept.holds.set(id, { dayStartMs: 0, admissions: [] });
+        kept.groupReachoutTally.set(id, { dayStartMs: 0, count: 1 });
+      }
+      await expectPacingRefusal(service.assertSendAllowed('s1'));
+
+      forget('s1');
+
+      expect([...kept.holds.keys()]).toEqual(['s2']);
+      expect([...kept.groupReachoutTally.keys()]).toEqual(['s2']);
+      await expect(service.assertSendAllowed('s1')).resolves.toBeUndefined();
+      await expectPacingRefusal(service.assertSendAllowed('s2'));
     });
   });
 
@@ -550,6 +591,23 @@ describe('SendPacingService cold-reachout cap', () => {
       where: [
         { sessionId: 's1', chatId: 'known@c.us' },
         { sessionId: 's1', chatId: 'known@s.whatsapp.net' },
+      ],
+    });
+  });
+
+  // An earlier version filed a send under the chat id as its caller wrote it, so a send naming that spelling finds
+  // its history there too.
+  it('looks for history under the chat id as its caller wrote it as well', async () => {
+    const { service, exists } = build(cold(), 0, sessionAged(0), { hasHistory: true, coldToday: 99 });
+
+    await expect(
+      service.assertSendAllowed('s1', '628111@s.whatsapp.net', { writtenAs: '628111:12@S.WHATSAPP.NET' }),
+    ).resolves.toBeInstanceOf(Function);
+
+    expect(exists).toHaveBeenCalledWith({
+      where: [
+        { sessionId: 's1', chatId: '628111:12@S.WHATSAPP.NET' },
+        { sessionId: 's1', chatId: '628111:12@c.us' },
       ],
     });
   });

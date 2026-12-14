@@ -10,6 +10,8 @@ import {
   extractBaileysButtonReply,
   extractBaileysButtons,
   extractBaileysCommerce,
+  extractBaileysAlbum,
+  extractBaileysHdCopy,
   extractBaileysContext,
   extractBaileysPoll,
   isBaileysCatalogShare,
@@ -335,10 +337,8 @@ export class BaileysHistory {
    */
   async hydrateNames(): Promise<void> {
     try {
-      // Same ambiguity getGroups is bounded against: an unanswered query and an account with no groups
-      // both yield `{}`, and query() resolves rather than throwing, so neither the catch below nor an
-      // empty result can tell them apart. Without a clock of our own this step finishes silently — no
-      // warn, because nothing threw, and no debug, because there was nothing to hydrate.
+      // Bounded like getGroups: Baileys gives up on an unanswered query only at its own 60 s, past the
+      // budget every other bounded call keeps.
       const groups = await withQueryDeadline(
         this.sock().groupFetchAllParticipating(),
         BAILEYS_QUERY_BUDGET_MS,
@@ -456,6 +456,8 @@ export class BaileysHistory {
         quotedMessage: context.quotedMessage,
         mentionedJids: context.mentionedJids,
         isCatalogShare: isBaileysCatalogShare(content),
+        album: extractBaileysAlbum(raw),
+        hdCopyOf: extractBaileysHdCopy(raw),
         // Populate the disappearing-messages timer using the same extraction the live path and the
         // session-store cache share (`msg.ephemeralDuration` primary, `contextInfo.expiration` fallback),
         // so the history sink can apply the STORE_EPHEMERAL_MESSAGES opt-out symmetrically with onMessage.

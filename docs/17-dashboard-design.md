@@ -155,7 +155,7 @@ mounted for any admin key.
                      on scroll-up; per-chat menu (pin, mute, archive, mark unread, block, leave
                      group, clear, delete) [operator]; contact info
                      panel and group info dialog; new chat / new group [operator]; read-only
-                     channel feed on whatsapp-web.js)
+                     channel feed on whatsapp-web.js; opt-in new-message alerts)
 /number-checker    → Number Checker (single and bulk check of whether numbers are on WhatsApp) [operator]
 /webhooks          → Webhooks (per-session webhook endpoints)
 /templates         → Message Templates
@@ -169,9 +169,10 @@ mounted for any admin key.
 
 > There is **no Settings page** and no `/sessions/:id`, `/sessions/:id/chat`, or `/webhooks/:id`
 > route. Theme (light/dark/system) is a one-click toggle in the sidebar footer (`Layout.tsx`),
-> persisted client-side by the `useTheme` hook. The button that collapses the sidebar to its icon rail
-> sits in the sidebar header, beside the logo, and under the logo once collapsed; its panel icon is
-> mirrored for right-to-left languages.
+> persisted client-side by the `useTheme` hook. New-message alerts are turned on and off per session
+> from the bell button in the Chats sidebar header and persisted the same way (see §17.6). The button that
+> collapses the sidebar to its icon rail sits in the sidebar header, beside the logo, and under the
+> logo once collapsed; its panel icon is mirrored for right-to-left languages.
 
 ## 17.3 Wireframes
 
@@ -569,13 +570,21 @@ Three pages keep a server list in local state instead of the query cache:
 
 ### API client — raw payloads, no `{ data }` envelope
 
-The client lives in `src/services/api.ts`. A single `request<T>()` helper attaches the `X-API-Key`
-header from `sessionStorage`, then returns **the parsed JSON body as-is** — the backend sends the
+The browser never keeps the API key. Sign-in (`authApi.createSession`) sends it once, as `X-API-Key`,
+to `POST /api/auth/session`, which answers with the `openwa_session` cookie (`HttpOnly; SameSite=Strict`,
+backed by `browser_sessions` in `main.sqlite`); `sessionStorage` keeps only the key's non-secret id,
+role, scope and engine. On load the dashboard re-validates with `GET /api/auth/session`, and sign-out
+calls `DELETE /api/auth/session`.
+
+The client lives in `src/services/api.ts`. A single `request<T>()` helper sends every call with
+`credentials: 'include'`, so the browser attaches the cookie, and with the header
+`X-Requested-With: OpenWA-Dashboard`, which the API requires on a cookie request other than `GET`,
+`HEAD` or `OPTIONS`. It then returns **the parsed JSON body as-is** — the backend sends the
 raw handler payload, so `request<Session[]>('/sessions')` resolves to a bare `Session[]`, not
 `{ data: Session[] }`. (A `204 No Content` resolves to `undefined`; a `401`, or a `403` because the
-key's `allowedIps` refuse this client, clears the stored key and redirects to login, but only when the
-stored key is the one the request carried: a late answer for a key since replaced fails like any other
-error, and a keyless request answered after sign-out stays silent. Any other `403` leaves the key in
+key's `allowedIps` refuse this client, clears the session metadata and redirects to login, but only when
+the stored key id is the one active when the request was sent: a late answer after another sign-in fails
+like any other error, and one answered after sign-out stays silent. Any other `403` leaves the session in
 place.) Endpoints are grouped into typed namespaces — `sessionApi`, `webhookApi`,
 `templateApi`, `apiKeyApi`, `auditApi`, `messageApi`, `infraApi`, `pluginsApi`, `statsApi`, ...
 
@@ -584,18 +593,18 @@ place.) Endpoints are grouped into typed namespaces — `sessionApi`, `webhookAp
 export const API_BASE_URL = `${(import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')}/api`;
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const apiKey = sessionStorage.getItem('openwa_api_key');
+  const sentActorId = getActiveApiKeyId(); // non-secret key id, compared when a 401 comes back
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
+    credentials: 'include', // the browser attaches the HttpOnly openwa_session cookie
     headers: {
       'Content-Type': 'application/json',
-      ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+      'X-Requested-With': 'OpenWA-Dashboard',
       ...options.headers,
     },
   });
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || `HTTP ${response.status}`);
+    return handleErrorResponse<T>(response, sentActorId); // throws, or signs out on 401
   }
   if (response.status === 204) return undefined as T;
   return response.json(); // ← the raw payload, no unwrapping
@@ -662,8 +671,12 @@ Real-time updates use **socket.io** (`socket.io-client`), not a raw browser `Web
   that of `VITE_WS_URL` when set, else that of `VITE_API_URL` (so a split-origin build reaches the
   API), else `window.location.origin`. A path or trailing slash on either variable is dropped, and a
   value with no scheme (`host:port`) is dialled on the page's protocol.
-- **API key via the socket.io `auth` payload (and an `X-API-Key` header for proxies), deliberately
-  _not_ in the query string** — a key in the handshake URL would leak into access logs / `Referer`.
+- **The session cookie, not a key.** The socket opens with `withCredentials: true`, so its handshake
+  carries the `openwa_session` cookie; the gateway accepts a cookie handshake only from the API's own
+  origin or one listed explicitly in `CORS_ORIGINS`. With no active key id in `sessionStorage` (signed
+  out) the hook does not connect. Other clients authenticate with the socket.io `auth` payload
+  (`auth.apiKey`) or an `X-API-Key` header, never the query string, where a key would leak into access
+  logs and `Referer`.
 - **Reconnection is socket.io's built-in mechanism** — `reconnectionAttempts: 5`,
   `reconnectionDelay: 1000` — not a hand-rolled `setTimeout(connect, 3000)`. When all attempts are
   exhausted the manager fires `reconnect_failed`; the hook surfaces that as `connectionFailed` so the
@@ -678,6 +691,7 @@ Real-time updates use **socket.io** (`socket.io-client`), not a raw browser `Web
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { API_ORIGIN } from '../services/api';
+import { getActiveApiKeyId } from '../utils/authLifecycle';
 import { resolveSocketUrl } from '../utils/urlSecurity';
 
 // The origin of VITE_WS_URL, else of VITE_API_URL, else the page origin.
@@ -696,15 +710,13 @@ export function useWebSocket(events: WebSocketEvents = {}) {
 
   const connect = useCallback(() => {
     if (socketRef.current?.connected) return;
-    const apiKey = sessionStorage.getItem('openwa_api_key');
-    if (!apiKey) return;
+    if (!getActiveApiKeyId()) return; // signed out: no session cookie to send
 
     socketRef.current = io(`${SOCKET_URL}/events`, {
       reconnection: true,
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,
-      auth: { apiKey }, // key in the handshake auth, NOT the URL
-      extraHeaders: { 'X-API-Key': apiKey }, // header copy for proxies
+      withCredentials: true, // the handshake carries the HttpOnly openwa_session cookie
     });
 
     socketRef.current.on('connect', () => {
@@ -744,6 +756,62 @@ export function useWebSocket(events: WebSocketEvents = {}) {
   return { isConnected, connectionFailed, reconnect, subscribe, unsubscribe };
 }
 ```
+
+**New-message alerts.** The Chats page can announce a new incoming message with a short tone and a
+browser notification. They are off by default and turned on per session with the bell button in the
+chat list's header (`aria-pressed`), which is kept per session in this browser profile in
+`localStorage` under `openwa_message_alerts` (a JSON array of the session ids that are on) and
+followed by the profile's other dashboard tabs. A key that blocks `events:read` or `messages:read`
+receives no message frames, so it is not shown the bell. Notification permission is asked for only
+from that press; a browser that cannot show notifications, or a site they are blocked for, keeps the
+tone, and the press says why in a toast. A dashboard opened over plain http on a LAN or VPN address
+is not a secure context, where browsers withhold notifications (and the Web Locks API below): the
+press says they need HTTPS or `localhost` and asks for nothing, and the tone, which Web Audio plays
+in any context, still sounds. The decision is `utils/messageAlerts.ts` (`shouldAlert`), fed from the
+page's `message.received` handler. Besides the session on screen, the page joins `message.received`,
+`message.revoked` and `chat.update` of every other session that is on, for as long as the Chats page
+is open; only a change of that set joins or leaves a room, and leaving the screen of a session that
+is on leaves only the rooms of its other events (an `unsubscribe` that names `events`, see
+[06](./06-api-specification.md)), so no message falls in between. A connection holds at most 4096
+rooms: when a join is refused for that, a toast says once per connection that some live updates and
+alerts are missing. Mute,
+archive and title come from the session's chat list: the list on screen, the one last on screen for
+the session just left, or one the page loads for a session that alerts off screen. A message is
+judged at once when the list has its chat and was loaded less than ten minutes before; otherwise it
+waits, at most 8 seconds, for the list to be reloaded, and is then judged by what the list holds. One
+whose chat a reload less than a minute before did not list, or one that would reload within a minute
+of a failed reload while the page holds a list for the session, is judged by that list at once.
+A mute or archive made on the page, also one answered after a switch to another session, changes
+that session's list at once and is passed to the profile's other dashboard tabs
+(`BroadcastChannel`); one made elsewhere (the phone, another browser, the API) arrives as
+`chat.update` and changes the list as well, and one for a chat the list holds under another id has
+the list reloaded before the next message is judged. An update stamped (`changedAt`) no later than
+the last one applied to the chat changes nothing, and a late answer to a mute or archive made on the
+page changes nothing, here or in the other tabs, when a `chat.update` of the chat arrived while it
+was out. A list older than ten
+minutes is reloaded before a message is judged by it, for a change whose frame was lost with the
+connection still up. Not announced:
+the account's own messages (`fromMe`), a deleted message, a call entry (whatsapp-web.js reports a
+missed call as a message, Baileys does not), a status or channel post, one dated more than five
+minutes before the gateway relayed it (a catch-up after a gap; the gateway's time is used, so a
+browser clock that is off does not count), one in a chat the list shows as muted or archived, the
+chat shown with the focus in this tab or in another tab of the same browser profile, a session whose
+alerts are off, a message id already announced, one deleted for everyone before its alert went out,
+and any still waiting when the Chats page is left. Edits, reactions, acks and history are other
+events and never alert. The notification is titled as the list titles the chat and shows the text
+(cut at 120 characters as displayed, so an emoji is never split), or for media the message type, not
+the caption. It is tagged per session and chat, so a later one for the chat replaces it, and a
+message deleted for everyone closes it while it is the chat's newest; `renotify` makes the replacement alert again, which only
+Chromium browsers support. A click focuses the window and opens the message the way a search result
+does, switching to its session when another is selected. The tone is two notes generated with Web
+Audio, so nothing is fetched and the gateway CSP needs no change. A browser lets a page play sound
+only once it has been used: while any session is on, the page's first press or key press starts the
+tone's audio (Safari requires that to happen inside the gesture), and a tab never used does not try
+to sound. Where the Web Locks API is available, one tab claims each message's notification and one
+of the tabs whose audio is running claims its tone, so several open tabs alert once, and the tab
+showing a chat with the focus holds a shared lock on it, which the other tabs check before they
+alert. Chrome on Android shows no notification (it requires a service worker, which the dashboard
+does not register).
 
 ## 17.7 Theme Configuration
 
@@ -860,9 +928,11 @@ How it fits together:
 In development the build is absent, so serve-static stays inert and the Vite dev server (port
 `2886`, see above) handles the UI with HMR while proxying `/api` + `/socket.io` to the API.
 
-**Split-origin hosting is still supported.** Same-origin serving is the default, not a lock-in: to
-host the dashboard separately (a CDN, an object store, or its own container), build it with the API
-origin baked in and deploy `dashboard/dist` wherever you like:
+**Split-origin hosting is still supported, on the same site as the API.** Same-origin serving is the
+default, not a lock-in: to host the dashboard separately (a CDN, an object store, or its own
+container), build it with the API origin baked in and serve `dashboard/dist` from an origin on the
+same site as the API, that is the same registrable domain (another subdomain or port is fine), such as
+`https://dash.example.com` for this build:
 
 ```bash
 VITE_API_URL=https://api.example.com npm run build   # in dashboard/
@@ -870,8 +940,14 @@ VITE_API_URL=https://api.example.com npm run build   # in dashboard/
 
 `dashboard/src/services/api.ts` reads `VITE_API_URL` and calls that origin instead of same-origin
 `/api`. The realtime socket follows the same origin unless `VITE_WS_URL` overrides it. Set
-`SERVE_DASHBOARD=false` on the API so it stops serving its own copy. Remember to add the dashboard's
-origin to `CORS_ORIGINS` on the API.
+`SERVE_DASHBOARD=false` on the API so it stops serving its own copy. Add the dashboard's origin to
+`CORS_ORIGINS` on the API as an explicit entry: CORS credentials and the cookie origin checks honour
+only explicit entries, never `*`, so without one the API refuses the dashboard's cookie requests other
+than `GET`, `HEAD` or `OPTIONS` and its socket handshakes. The sign-in cookie is set by the API's
+host, without a `Domain` attribute, and is `HttpOnly; SameSite=Strict`. A dashboard on another site
+than the API (another registrable domain) cannot keep a session: sign-in answers `200`, but the
+browser neither stores nor sends a `SameSite=Strict` cookie across sites, so the next request answers
+`401` and the dashboard returns to the login form.
 
 For TLS or public exposure of the default single-port setup, terminate at your own reverse proxy
 (nginx, Caddy, a cloud load balancer, or a k8s Ingress) in front of the API; see

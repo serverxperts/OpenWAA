@@ -124,6 +124,18 @@ const SEND_REFUSAL_503 =
  */
 export const SEND_503 = `${RECIPIENT_LOOKUP_503} ${SEND_REFUSAL_503}`;
 
+/** A channel message edit or deletion on Baileys, which waits for WhatsApp's acknowledgement (mapChannelChangeFailure). */
+export const CHANNEL_CHANGE_503 =
+  "On Baileys, a channel message change waits for WhatsApp's acknowledgement and also answers 503 when none " +
+  'arrives within a minute (the change may have been applied) or while an earlier change of that message still ' +
+  'awaits one, up to two minutes after it was sent (nothing was sent).';
+
+/** A channel message deletion on Baileys, which also needs the post's server id (mapChannelChangeFailure). */
+export const CHANNEL_DELETE_503 =
+  `${CHANNEL_CHANGE_503} A deletion also answers 503 when the gateway does not hold the post's server id, which ` +
+  'WhatsApp gives with its acknowledgement of the post and a delete needs (nothing was sent): retry shortly after the ' +
+  'post. A post made before the gateway kept the id cannot be deleted through the API.';
+
 /**
  * The same refusals on a Baileys status post. It has no recipient to look up and takes no idempotency key,
  * so the text names the post only.
@@ -250,6 +262,17 @@ export const BULK_MEDIA_TOO_LARGE_413 =
   'default). A `url` item is fetched after the `202`; one over the cap fails that item in the batch ' +
   'results (`GET /messages/batch/{batchId}`) instead. The whole request is separately bounded by ' +
   '`BODY_SIZE_LIMIT` (25 mb by default).';
+
+/** send-album's 413: each photo against the media byte cap, and all of them against twice it. */
+export const ALBUM_TOO_LARGE_413 =
+  'A photo is over the media byte cap (`MEDIA_DOWNLOAD_MAX_BYTES`, 50 MiB by default), or all of them together are over ' +
+  'twice it. A whole request is separately bounded by `BODY_SIZE_LIMIT` (25 mb by default). Nothing was sent.';
+
+/** send-album's own 409, after the shared not-ready one. */
+export const ALBUM_PARTIALLY_SENT_409 =
+  'With `code: ALBUM_PARTIALLY_SENT`, the album failed after its header had gone out: `sent` lists the photos that ' +
+  'went out, and the failed one may have too. Do not send the whole album again; a retry with the same ' +
+  '`Idempotency-Key` answers `IDEMPOTENCY_OUTCOME_UNKNOWN`.';
 
 /**
  * `ServiceUnavailableException` (503), thrown by `loadRemoteMediaBuffer` when a `url` fetched through

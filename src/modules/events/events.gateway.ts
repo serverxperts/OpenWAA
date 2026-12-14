@@ -52,6 +52,7 @@ import { DEFAULT_WEBHOOK_MEDIA_INLINE_MAX_BYTES, shedInlineMedia } from '../../c
 import { isSafeSessionName } from '../../common/utils/path-safety';
 import { ApiKeyRole, type ApiKey } from '../auth/entities/api-key.entity';
 import { apiKeyAuthorizationFingerprint, apiKeyExpiryTime } from '../auth/api-key-authorization';
+import { ApiKeyCapability, isCapabilityDenied, isEventDenied } from '../auth/api-key-permissions';
 import {
   readWsRateLimitConfig,
   TokenBucketLimiter,
@@ -110,6 +111,7 @@ const CHAT_EVENTS = new Set([
   'presence.update',
   'event.response',
   'poll.vote',
+  'chat.update',
 ]);
 
 /**
@@ -264,7 +266,11 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
   private readonly chatIdsMemo = new Map<string, { ids: Promise<string[] | undefined>; expiresAt: number }>();
   // Subscribes still re-validating their key. An unsubscribe answered meanwhile cancels the ones it covers, so
   // they cannot join rooms after the client was told they were left.
-  private readonly pendingSubscriptions = new WeakMap<Socket, Set<{ sessionId: string; cancelled: boolean }>>();
+  // `left`: events an unsubscribe named while the subscribe was being checked, which it then does not join.
+  private readonly pendingSubscriptions = new WeakMap<
+    Socket,
+    Set<{ sessionId: string; cancelled: boolean; left: Set<string> }>
+  >();
   private authzSweepTimer?: ReturnType<typeof setInterval>;
   private unsubscribeMappingLearned?: () => void;
 
@@ -733,6 +739,16 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
         browserSessionExpiresAt = validated.session.expiresAt ?? null;
       }
 
+      // The event stream is a READ surface, so a key blocked from `events:read` is refused at the
+      // handshake rather than admitted to a socket every subscribe would then reject. A key with
+      // nothing blocked is unaffected.
+      if (isCapabilityDenied(validKey, ApiKeyCapability.EVENTS_READ)) {
+        this.logger.warn(`Client ${client.id} rejected: key ${validKey.id} is blocked from events`);
+        client.emit('message', this.createError('UNAUTHORIZED', 'API key is blocked from the event stream'));
+        client.disconnect(true);
+        return;
+      }
+
       // Cap simultaneous sockets per key: each socket holds rooms, engine fan-out, and memory,
       // so one key must not open connections without bound. Enough for multi-tab dashboards;
       // excess connections get a clear error, not a silent drop.
@@ -923,7 +939,7 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
     const rawApiKey = (client.data as { rawApiKey?: string }).rawApiKey;
     const browserSessionId = (client.data as { browserSessionId?: string }).browserSessionId;
     const clientIp = this.resolveClientIp(client);
-    const subscription = { sessionId, cancelled: false };
+    const subscription = { sessionId, cancelled: false, left: new Set<string>() };
     let pending = this.pendingSubscriptions.get(client);
     if (!pending) {
       pending = new Set();
@@ -975,6 +991,12 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
       return this.createError('UNAUTHORIZED', 'API key is no longer valid', requestId);
     }
 
+    // Same rule as the handshake, re-checked against the FRESH key: one whose blocked capabilities
+    // gained `events:read` since connect must not open another subscription.
+    if (isCapabilityDenied(subscriberKey, ApiKeyCapability.EVENTS_READ)) {
+      return this.createError('FORBIDDEN_EVENTS', 'API key is blocked from the event stream', requestId);
+    }
+
     // The socket can have been evicted while this re-validation was in flight (a revoke landing on
     // the same tick as a subscribe). Joining rooms now would register a disconnected socket in the
     // adapter, where nothing prunes it again.
@@ -1004,7 +1026,7 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
     if (apiKeyAuthorizationFingerprint(subscriberKey) !== this.snapshotFingerprint(client)) {
       (client.data as { authorizationDiverged?: boolean }).authorizationDiverged = true;
     }
-    this.syncQrAccess(client, subscriberKey.role);
+    this.syncQrAccess(client, subscriberKey);
 
     // Enforce per-key session scope against the FRESH key: a key restricted to specific
     // sessions must not subscribe to '*' or a session outside its allowlist (#221).
@@ -1031,26 +1053,50 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
       );
     }
 
-    const permittedEvents = chatRestricted
-      ? validEvents.filter(event => event === '*' || CHAT_EVENTS.has(event))
+    // A wildcard cannot remain a wildcard room when that room would carry an event the key blocks. Expand it
+    // to the concrete catalog (preserving the existing message.receipt opt-in rule), then remove every event
+    // whose payload reaches a blocked surface. An explicitly named receipt stays included. A chat room only
+    // ever carries chat events, so a chat-restricted key needs this only when one of those is blocked.
+    const wildcardCarriesBlocked = SUBSCRIBABLE_EVENTS.some(
+      event => (!chatRestricted || CHAT_EVENTS.has(event)) && isEventDenied(subscriberKey, event),
+    );
+    const needsEventFiltering = validEvents.includes('*') && wildcardCarriesBlocked;
+    const expandedEvents = needsEventFiltering
+      ? [
+          ...SUBSCRIBABLE_EVENTS.filter(event => event !== 'message.receipt'),
+          ...(validEvents.includes('message.receipt') ? ['message.receipt'] : []),
+        ]
       : validEvents;
+    const permittedEvents = [...new Set(expandedEvents)].filter(
+      event => (!chatRestricted || event === '*' || CHAT_EVENTS.has(event)) && !isEventDenied(subscriberKey, event),
+    );
     if (permittedEvents.length === 0) {
-      return this.createError('FORBIDDEN_EVENTS', 'API key may subscribe only to chat events', requestId);
+      return this.createError('FORBIDDEN_EVENTS', 'API key permissions do not allow any requested events', requestId);
     }
-    const chats = chatRestricted ? [...this.chatScope.scopeFor(subscriberKey)!.allowed] : undefined;
+    // An unsubscribe that named events while this subscribe was being checked came after it: those are not joined.
+    const joining = permittedEvents.filter(event => !subscription.left.has(event));
+    if (joining.length === 0) {
+      return this.createError('SUBSCRIPTION_CANCELLED', 'Subscription was cancelled', requestId);
+    }
+    // One room per chat: delivery emits to the room of every spelling of a chat, and a phone's `@c.us` one is always
+    // among them, so an `@s.whatsapp.net` room would only count against the cap.
+    const chats = chatRestricted
+      ? [...this.chatScope.scopeFor(subscriberKey)!.allowed].filter(id => !id.endsWith('@s.whatsapp.net'))
+      : undefined;
     // A socket holds every room it asks for, so events x chats rooms that exceed the cap can never fit.
     // Refused here, before the names are built: a large allowlist made each refused frame cost real time.
     // No amount of unsubscribing makes that fit, so the reply names the cost per event, not the generic text.
-    if (chats && permittedEvents.length * chats.length > MAX_ROOMS_PER_SOCKET) {
+    if (chats && joining.length * chats.length > MAX_ROOMS_PER_SOCKET) {
       // Fewer events help only while one event fits: a list stored before allowedChats was bounded may not.
-      const remedy = chats.length <= MAX_ROOMS_PER_SOCKET ? 'name fewer events or use "*"' : 'shorten the allowlist';
+      const fewer = wildcardCarriesBlocked ? 'name fewer events' : 'name fewer events or use "*"';
+      const remedy = chats.length <= MAX_ROOMS_PER_SOCKET ? fewer : 'shorten the allowlist';
       return this.createError(
         'TOO_MANY_SUBSCRIPTIONS',
         `This key's chat allowlist makes every event ${chats.length} subscriptions and a connection may hold at most ${MAX_ROOMS_PER_SOCKET}; ${remedy}`,
         requestId,
       );
     }
-    const rooms = permittedEvents.flatMap(event =>
+    const rooms = joining.flatMap(event =>
       chats ? chats.map(chatId => chatRoom(sessionId, event, chatId)) : [buildRoomName(sessionId, event)],
     );
     if (rooms.length === 0) {
@@ -1080,15 +1126,15 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
     return {
       type: 'subscribed',
       sessionId,
-      events: permittedEvents,
+      events: joining,
       requestId,
       timestamp: new Date().toISOString(),
     };
   }
 
-  /** Put the socket in or out of the QR-denied room for its key's current role. */
-  private syncQrAccess(client: Socket, role: ApiKeyRole | undefined): void {
-    if (role && QR_ALLOWED_ROLES.has(role)) {
+  /** Put the socket in or out of the QR-denied room for its key's current role and capability scope. */
+  private syncQrAccess(client: Socket, apiKey: ApiKey): void {
+    if (apiKey.role && QR_ALLOWED_ROLES.has(apiKey.role) && !isEventDenied(apiKey, 'session.qr')) {
       void client.leave(QR_DENIED_ROOM);
     } else {
       void client.join(QR_DENIED_ROOM);
@@ -1107,18 +1153,40 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
       return this.createError('INVALID_SESSION', 'sessionId must be "*" or a session id', requestId);
     }
 
-    for (const subscription of this.pendingSubscriptions.get(client) ?? []) {
-      if (sessionId === '*' || subscription.sessionId === sessionId) subscription.cancelled = true;
+    // Named events leave only their rooms, so a client can give up part of a session without a moment in which it holds
+    // none of it. None named, or '*', leaves every room of the session; a '*' room is left only then. A null or empty
+    // list names none: 0.36.0 ignored the field, and a client that always sends it left every room.
+    let leaving: Set<string> | undefined;
+    const asked: unknown = message.events;
+    if (asked !== undefined && asked !== null && !(Array.isArray(asked) && asked.length === 0)) {
+      if (!Array.isArray(asked))
+        return this.createError('INVALID_EVENTS', 'events must be an array when given', requestId);
+      const named = (asked as unknown[]).filter(
+        (e): e is string => e === '*' || SUBSCRIBABLE_EVENTS.includes(e as (typeof SUBSCRIBABLE_EVENTS)[number]),
+      );
+      if (named.length === 0) {
+        return this.createError(
+          'INVALID_EVENTS',
+          `No valid events. Valid: ${SUBSCRIBABLE_EVENTS.join(', ')}, *`,
+          requestId,
+        );
+      }
+      if (!named.includes('*')) leaving = new Set(named);
     }
 
-    // Leave all rooms for this session
-    const clientRooms = Array.from(client.rooms);
-    const sessionPrefix = `session:${sessionId}:`;
+    for (const subscription of this.pendingSubscriptions.get(client) ?? []) {
+      if (sessionId !== '*' && subscription.sessionId !== sessionId) continue;
+      if (!leaving) subscription.cancelled = true;
+      else for (const event of leaving) subscription.left.add(event);
+    }
 
-    for (const room of clientRooms) {
-      if (room.startsWith(sessionPrefix) || (sessionId === '*' && room.startsWith('session:'))) {
-        void client.leave(room);
-      }
+    // Rooms are `session:<id>:<event>`, and `session:<id>:<event>:chat:<chat>` for a chat-restricted key; a session id
+    // holds no colon.
+    const sessionPrefix = `session:${sessionId}:`;
+    for (const room of Array.from(client.rooms)) {
+      if (!room.startsWith(sessionPrefix) && !(sessionId === '*' && room.startsWith('session:'))) continue;
+      if (leaving && !leaving.has(room.split(':')[2])) continue;
+      void client.leave(room);
     }
 
     this.logger.debug(`Client ${client.id} unsubscribed from session: ${sessionId}`);
@@ -1126,6 +1194,7 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
     return {
       type: 'unsubscribed',
       sessionId,
+      ...(leaving ? { events: [...leaving] } : {}),
       requestId,
       timestamp: new Date().toISOString(),
     };
@@ -1465,6 +1534,11 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
   /** Emit a voter's new selection on a poll. Payload mirrors the `poll.vote` webhook. */
   emitPollVote(sessionId: string, data: Record<string, unknown>) {
     this.emitToRooms(sessionId, 'poll.vote', data);
+  }
+
+  /** Emit a chat's mute and archive state after either changed. Payload mirrors the `chat.update` webhook. */
+  emitChatUpdate(sessionId: string, data: Record<string, unknown>) {
+    this.emitToRooms(sessionId, 'chat.update', data);
   }
 
   /**

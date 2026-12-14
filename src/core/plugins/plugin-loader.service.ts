@@ -17,7 +17,7 @@ import {
 } from './plugin.interfaces';
 import { PluginStorageService, type RegistryWriteOptions } from './plugin-storage.service';
 import { PluginHostServices } from './plugin-host-services';
-import type { PluginConversationMappingPort } from './plugin-host-ports';
+import type { PluginConversationMappingPort, PluginInstancePort } from './plugin-host-ports';
 import { PluginCapabilityContext } from './plugin-capability-context';
 import { PluginSandboxBridge } from './plugin-sandbox-bridge';
 import { PluginPackageScanner } from './plugin-package-scanner';
@@ -244,7 +244,7 @@ export class PluginLoaderService implements OnModuleInit, OnApplicationBootstrap
       this.pluginsDir,
       pluginId => this.lifecycle.unloadPlugin(pluginId),
       this.legacyPluginsDir,
-      pluginId => this.releaseTakeovers(pluginId),
+      pluginId => this.deleteMappings(pluginId),
     );
   }
 
@@ -255,15 +255,37 @@ export class PluginLoaderService implements OnModuleInit, OnApplicationBootstrap
     this.queueRestore();
   }
 
-  /** Hand back the chats a plugin took over. A host without the conversation store has none to hand back. */
-  private releaseTakeovers(pluginId: string): Promise<void> {
+  /** Delete a plugin's conversation mappings. A host without the conversation store has none to delete. */
+  private deleteMappings(pluginId: string): Promise<void> {
     let port: PluginConversationMappingPort;
     try {
       port = this.hostServices.getConversationMappingPort();
     } catch {
       return Promise.resolve();
     }
-    return port.releaseTakeovers(pluginId);
+    return port.deleteForPlugin(pluginId);
+  }
+
+  /**
+   * Hand back the plugin's takeovers on the sessions its activation left since `before` (see
+   * PluginInstanceService.releaseLeftTakeovers). A host without the integration store has none to hand back. A
+   * failure is logged, not thrown: the new activation stands, and a repeat of it would leave nothing.
+   */
+  async releaseLeftTakeovers(pluginId: string, before: string[] | undefined): Promise<void> {
+    let port: PluginInstancePort;
+    try {
+      port = this.hostServices.getPluginInstancePort();
+    } catch {
+      return;
+    }
+    try {
+      await port.releaseLeftTakeovers?.(pluginId, before, this.getPlugin(pluginId)?.activeSessions);
+    } catch (error) {
+      this.logger.warn('The takeovers on the sessions a plugin left could not be handed back', {
+        pluginId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**
@@ -306,6 +328,14 @@ export class PluginLoaderService implements OnModuleInit, OnApplicationBootstrap
 
   /** Plugins the boot restore has queued (from module init on) or is enabling, so no lifecycle change interleaves. */
   private readonly restorePending = new Set<string>();
+  // Settled once the boot restore is over, the part that outlasts the boot wait included.
+  private restoreOver!: () => void;
+  private readonly restored = new Promise<void>(resolve => (this.restoreOver = resolve));
+
+  /** Settles once the boot restore is over: the hooks of every plugin it could bring back are registered by then. */
+  whenRestored(): Promise<void> {
+    return this.restored;
+  }
 
   /**
    * Whether the boot restore still has this plugin ahead of it or in flight. When the restore outlasts the
@@ -357,6 +387,7 @@ export class PluginLoaderService implements OnModuleInit, OnApplicationBootstrap
       }
     } finally {
       this.restorePending.clear();
+      this.restoreOver();
     }
   }
 

@@ -50,7 +50,8 @@
     "errorGeneric": "Terjadi kesalahan",
     "unknownError": "Kesalahan tidak diketahui",
     "retry": "Coba lagi",
-    "copyFailed": "Tidak dapat menyalin ke papan klip"
+    "copyFailed": "Tidak dapat menyalin ke papan klip",
+    "noDashboardAccess": "Kunci API ini diblokir dari semua halaman dasbor."
   },
   "theme": {
     "light": "Terang",
@@ -143,8 +144,8 @@
     "privateContactSubtitle": "Kontak pribadi",
     "deleteConfirm": "Hapus pesan ini untuk semua orang?",
     "promptButtons": "Pilihan pesan",
-    "messageDeleted": "🚫 Pesan ini telah dihapus",
-    "messageMasked": "🔒 Disembunyikan WhatsApp untuk perangkat tertaut — periksa ponsel utama Anda",
+    "messageDeleted": "ðŸš« Pesan ini telah dihapus",
+    "messageMasked": "ðŸ”’ Disembunyikan WhatsApp untuk perangkat tertaut â€” periksa ponsel utama Anda",
     "kind": {
       "group": "Grup",
       "channel": "Saluran",
@@ -220,6 +221,13 @@
     "today": "Hari ini",
     "switchSession": "Ganti sesi",
     "searchMessages": "Cari pesan",
+    "alerts": {
+      "toggle": "Peringatan pesan baru untuk sesi ini",
+      "blocked": "Notifikasi diblokir untuk situs ini, jadi hanya suara yang diputar. Izinkan di pengaturan situs pada browser untuk melihat siapa yang menulis.",
+      "unsupported": "Browser ini tidak dapat menampilkan notifikasi, jadi hanya suara yang diputar.",
+      "insecure": "Notifikasi browser memerlukan dasbor melalui HTTPS atau di localhost, jadi hanya suara yang diputar."
+    },
+    "tooManySubscriptions": "Sebagian pembaruan langsung dan peringatan tidak sampai: koneksi ini mengikuti terlalu banyak sesi. Matikan peringatan untuk sesi lain, atau kurangi jumlah sesi.",
     "clearSearch": "Hapus pencarian",
     "filters": {
       "label": "Filter obrolan",
@@ -357,10 +365,10 @@
     "slash": {
       "title": "Balasan cepat",
       "hint": "Enter menyisipkan templat yang disorot. Kirim saat sudah siap.",
-      "placeholder": "Pesan atau /templat…",
+      "placeholder": "Pesan atau /templatâ€¦",
       "empty": "Tidak ada templat yang cocok",
       "needsVars": "Isi variabel templat sebelum mengirim.",
-      "loading": "Memuat templat… Enter menunggu sampai selesai dimuat.",
+      "loading": "Memuat templatâ€¦ Enter menunggu sampai selesai dimuat.",
       "loadError": "Templat tidak dapat dimuat",
       "close": "Tutup daftar templat",
       "more": "Masih ada templat lain yang cocok. Ketik lagi untuk mempersempit daftar."
@@ -388,17 +396,18 @@
     "connecting": "Menghubungkan...",
     "invalidKey": "Kunci API tidak valid",
     "connectionError": "Tidak dapat terhubung ke server. Silakan coba lagi.",
+    "sessionNotKept": "Kunci diterima, tetapi browser ini tidak menyimpan cookie sesi. Dasbor dan API harus berada di situs yang sama, atau disajikan dari origin yang sama.",
     "help": "Butuh bantuan?",
     "viewDocs": "Lihat Dokumentasi",
-    "footer": "Dibuat dengan ❤️ oleh Yudhi Armyndharis dan Komunitas WhatsMsg",
-    "version": "v{{version}} · {{date}}"
+    "footer": "Dibuat dengan â¤ï¸ oleh Yudhi Armyndharis dan Komunitas WhatsMsg",
+    "version": "v{{version}} Â· {{date}}"
   },
   "dashboard": {
     "title": "Dasbor",
     "subtitle": "Ringkasan sesi dan aktivitas WhatsApp Anda",
     "stats": {
       "activeSessions": "Sesi Terhubung",
-      "sessionsDetail": "{{running}} berjalan · {{total}} total",
+      "sessionsDetail": "{{running}} berjalan Â· {{total}} total",
       "messagesToday": "Pesan Hari Ini",
       "webhooksConfigured": "Webhook Dikonfigurasi",
       "totalMessages": "Total Pesan"
@@ -495,14 +504,15 @@
     "qr": {
       "title": "Pindai Kode QR",
       "step1": "<strong>1.</strong> Buka WhatsApp di ponsel Anda",
-      "step2": "<strong>2.</strong> Ketuk <strong>Menu</strong> → <strong>Perangkat Tertaut</strong>",
+      "step2": "<strong>2.</strong> Ketuk <strong>Menu</strong> â†’ <strong>Perangkat Tertaut</strong>",
       "step3": "<strong>3.</strong> Ketuk <strong>Tautkan Perangkat</strong> dan pindai QR ini",
       "autoRefresh": "QR diperbarui otomatis setiap 5 detik",
       "generating": "Membuat kode QR...",
       "preparing": "Menyiapkan kode QR...",
       "showQr": "Tampilkan QR",
       "loading": "Memuat...",
-      "scanToConnect": "Pindai kode QR untuk terhubung"
+      "scanToConnect": "Pindai kode QR untuk terhubung",
+      "refused": "Kode QR Tidak Tersedia"
     },
     "details": {
       "title": "Detail Sesi",
@@ -579,7 +589,7 @@
       "successTitle": "Tautan Perangkat Diputuskan",
       "success": "Putus tautan selesai: perangkat telah logout dan kredensial sesi lokal dibersihkan. Menghubungkan kembali memerlukan pindaian QR atau kode pairing baru.",
       "incompleteTitle": "Putus Tautan Tidak Lengkap",
-      "incomplete": "Sesi berhenti secara lokal, tetapi operasi logout belum lengkap — perangkat mungkin masih tertaut. Mulai sesi dan coba logout lagi.",
+      "incomplete": "Sesi berhenti secara lokal, tetapi operasi logout belum lengkap â€” perangkat mungkin masih tertaut. Mulai sesi dan coba logout lagi.",
       "failedTitle": "Gagal Memutuskan Tautan",
       "failed": "Gagal memutuskan tautan sesi."
     },
@@ -590,7 +600,7 @@
       "phonePlaceholder": "mis. 628123456789",
       "phoneHint": "Hanya angka (tanpa +, spasi, atau strip) dalam format internasional (kode negara + nomor).",
       "relinkWarning": "Pada engine whatsapp-web.js, meminta kode untuk nomor yang sudah memiliki sesi tertaut dapat membuat WhatsApp memutuskan tautan perangkat tersebut. Gunakan tab QR jika sesi tersebut harus tetap aktif.",
-      "invalidPhone": "Masukkan nomor telepon yang valid: 6–15 digit, diawali kode negara, tanpa simbol.",
+      "invalidPhone": "Masukkan nomor telepon yang valid: 6â€“15 digit, diawali kode negara, tanpa simbol.",
       "generateButton": "Buat Kode Pairing",
       "generating": "Membuat kode pairing...",
       "codeLabel": "Kode Pairing Anda",
@@ -600,14 +610,14 @@
       "step2": "<strong>2.</strong> Ketuk <strong>Menu</strong> atau <strong>Pengaturan</strong> dan pilih <strong>Perangkat Tertaut</strong>",
       "step3": "<strong>3.</strong> Ketuk <strong>Tautkan Perangkat</strong>, lalu ketuk <strong>Tautkan dengan nomor telepon</strong>",
       "step4": "<strong>4.</strong> Masukkan kode 8 karakter yang ditampilkan di atas pada ponsel Anda",
-      "waitingConnection": "Menunggu ponsel Anda tertaut…"
+      "waitingConnection": "Menunggu ponsel Anda tertautâ€¦"
     },
     "restriction": {
       "reachout_timelock": "Obrolan baru diblokir",
       "tos_block": "Diblokir oleh WhatsApp",
       "proxy_block": "Koneksi diblokir",
       "passkey_required": "Passkey diperlukan",
-      "passkey_required_note": "WhatsApp meminta passkey untuk menyelesaikan penautan perangkat ini. OpenWA tidak dapat menjawab permintaan itu, sehingga mencoba lagi dengan kode baru tidak akan menyelesaikan penautan.",
+      "passkey_required_note": "WhatsApp meminta passkey untuk menyelesaikan penautan perangkat ini. WhatsMsg tidak dapat menjawab permintaan itu, sehingga mencoba lagi dengan kode baru tidak akan menyelesaikan penautan.",
       "until": "sampai {{date}}"
     }
   },
@@ -710,6 +720,7 @@
       "presence.update": "Saat obrolan yang dilanggani online, mengetik atau offline",
       "event.response": "Saat tamu menjawab undangan acara WhatsApp (hadir, tidak hadir, mungkin) (hanya Baileys)",
       "poll.vote": "Saat seseorang memilih atau membatalkan opsi pada polling",
+      "chat.update": "Saat obrolan dibisukan, batal dibisukan, diarsipkan atau batal diarsipkan",
       "group.join": "Saat peserta bergabung atau ditambahkan ke grup",
       "group.leave": "Saat peserta keluar atau dikeluarkan dari grup",
       "group.update": "Saat nama, deskripsi atau pengaturan grup berubah",
@@ -726,7 +737,7 @@
       "hint": "Opsional. Nilai yang tersimpan tidak akan ditampilkan lagi setelah disimpan.",
       "editHint": "Secret dan header yang tersimpan tidak pernah ditampilkan. Biarkan bagian ini apa adanya untuk mempertahankannya.",
       "secret": "Secret penandatanganan",
-      "secretHint": "16 hingga 255 karakter. Setiap pengiriman membawa tanda tangan HMAC-SHA256 di header X-OpenWA-Signature.",
+      "secretHint": "16 hingga 255 karakter. Setiap pengiriman membawa tanda tangan HMAC-SHA256 di header X-WhatsMsg-Signature.",
       "secretKeepPlaceholder": "Kosongkan untuk mempertahankan secret saat ini",
       "generateSecret": "Buat",
       "copySecret": "Salin",
@@ -742,7 +753,7 @@
       "errors": {
         "headerName": "Nama header hanya boleh berisi huruf, angka, dan tanda hubung.",
         "headerValue": "Nilai header maksimal 1024 karakter, tanpa karakter kontrol atau karakter di luar Latin-1.",
-        "headerReserved": "Content-Type, User-Agent, X-OpenWA-*, dan header koneksi diatur oleh gateway sehingga tidak dapat digunakan.",
+        "headerReserved": "Content-Type, User-Agent, X-WhatsMsg-*, dan header koneksi diatur oleh gateway sehingga tidak dapat digunakan.",
         "headerDuplicate": "Setiap nama header hanya dapat digunakan sekali.",
         "tooMany": "Header kustom maksimal 50.",
         "secretLength": "Secret penandatanganan harus terdiri dari 16 hingga 255 karakter."
@@ -800,6 +811,16 @@
     "sessionSelect": "Sesi"
   },
   "apiKeys": {
+    "capabilities": {
+      "accessLabel": "Akses izin",
+      "label": "Kemampuan diblokir",
+      "hint": "Kosong = tidak ada yang diblokir",
+      "blockAll": "Blokir semua",
+      "clearAll": "Hapus semua",
+      "inherited": "Pembatasan yang diwarisi dari kunci API Anda saat ini tidak dapat dihapus.",
+      "selfLocked": "Kunci API yang sedang digunakan tidak dapat mengubah pembatasannya sendiri.",
+      "unknownStored": "Kunci ini diblokir dari semuanya: daftar yang tersimpan memuat nama yang tidak dikenal rilis ini ({{names}}). Menyimpan perubahan pada daftar ini menggantinya dengan kemampuan yang ditampilkan di sini; perubahan lain membiarkannya seperti tersimpan."
+    },
     "title": "Kunci API",
     "subtitle": "Kelola kunci API untuk autentikasi dan kontrol akses",
     "createBtn": "Buat Kunci API",
@@ -864,13 +885,16 @@
       "restricted": "{{count}} dipilih",
       "save": "Simpan",
       "choose": "Pilih sesi",
-      "leaveAll": "Biarkan untuk semua sesi"
+      "leaveAll": "Biarkan untuk semua sesi",
+      "tooMany": "Terlalu banyak sesi ({{count}}): satu kunci paling banyak memuat {{max}}.",
+      "invalid": "Bukan ID sesi yang dapat dimuat kunci: {{value}}. Hapus centangnya."
     },
     "edit": {
       "title": "Edit akses kunci",
       "signedIn": "Anda masuk ke dasbor ini menggunakan kunci ini. Mengubah peran, alamat IP, obrolan, atau tanggal kedaluwarsanya dapat membuat Anda keluar."
     },
     "restrictions": {
+      "capabilities": "{{count}} diblokir",
       "none": "Tidak ada",
       "ips": "IP: {{count}}",
       "chats": "Obrolan: {{count}}",
@@ -880,7 +904,12 @@
     "ips": {
       "label": "Alamat IP yang diizinkan (opsional)",
       "hint": "Satu alamat IP atau rentang CIDR per baris. Kosongkan untuk menerima alamat apa pun.",
-      "invalid": "Bukan alamat IPv4 atau rentang CIDR: {{value}}"
+      "invalid": "Bukan alamat IPv4 atau rentang CIDR: {{value}}",
+      "ownCreateHint": "Satu alamat IP atau rentang CIDR per baris, di dalam daftar kunci API Anda saat ini. Kosongkan untuk memakai daftar itu.",
+      "ownCreateNamedHint": "Satu alamat IP atau rentang CIDR per baris, di dalam daftar kunci API Anda saat ini. Daftar itu lebih panjang daripada yang bisa diambil kunci baru, jadi kolom ini tidak boleh dikosongkan.",
+      "ownEditHint": "Satu alamat IP atau rentang CIDR per baris, di dalam daftar kunci API Anda saat ini. Daftar kunci ini tidak boleh dikosongkan.",
+      "outsideOwn": "Di luar daftar kunci API Anda saat ini: {{value}}",
+      "tooMany": "Terlalu banyak alamat IP dan rentang ({{count}}): satu kunci paling banyak memuat {{max}}."
     },
     "chats": {
       "label": "Akses obrolan (opsional)",
@@ -893,7 +922,10 @@
       "label": "Kedaluwarsa pada (opsional)",
       "hint": "Menggunakan zona waktu browser ini. Kosongkan untuk kunci yang tidak pernah kedaluwarsa.",
       "clear": "Hapus tanggal kedaluwarsa",
-      "invalid": "Masukkan tanggal dan waktu yang lengkap, paling lambat tahun 9999, atau kosongkan kolom ini untuk kunci yang tidak pernah kedaluwarsa."
+      "invalid": "Masukkan tanggal dan waktu yang lengkap, paling lambat tahun 9999, atau kosongkan kolom ini untuk kunci yang tidak pernah kedaluwarsa.",
+      "ownCreateHint": "Menggunakan zona waktu browser ini, paling lambat waktu kedaluwarsa kunci API Anda saat ini. Kosongkan untuk memakai waktu kedaluwarsa itu.",
+      "ownEditHint": "Menggunakan zona waktu browser ini, paling lambat waktu kedaluwarsa kunci API Anda saat ini. Waktu kedaluwarsa kunci ini tidak dapat dihapus.",
+      "ownInvalid": "Masukkan tanggal dan waktu yang lengkap, paling lambat waktu kedaluwarsa kunci API Anda saat ini."
     }
   },
   "logs": {
@@ -1006,7 +1038,7 @@
     "bulkRecipientsHint": "Satu nomor telepon atau ID obrolan per baris (maks 100)",
     "bulkRecipientsCount": "Penerima: {{count}}",
     "bulkDelay": "Jeda Antar Pesan (ms)",
-    "bulkDelayHint": "1000–60000 ms (bawaan 3000)",
+    "bulkDelayHint": "1000â€“60000 ms (bawaan 3000)",
     "bulkMediaKind": "Kirim sebagai",
     "bulkMediaHint": "Dengan lampiran, pesan menjadi keterangannya. Berkas yang dipilih dikirim di dalam permintaan, jadi berkas besar untuk banyak penerima memerlukan URL media publik.",
     "bulkMediaTooLarge": "Berkas ini terlalu besar untuk dikirim inline ke {{count}} penerima: pada jumlah tersebut tiap berkas maksimal {{size}}. Gunakan URL media publik, atau kirim ke lebih sedikit penerima.",
@@ -1043,7 +1075,7 @@
         "cancelled": "Dibatalkan",
         "failed": "Gagal"
       },
-      "progress": "Terkirim {{sent}} dari {{total}} · {{failed}} gagal · {{pending}} menunggu",
+      "progress": "Terkirim {{sent}} dari {{total}} Â· {{failed}} gagal Â· {{pending}} menunggu",
       "cancel": "Batalkan Batch",
       "cancelling": "Membatalkan..."
     }
@@ -1079,8 +1111,8 @@
       "empty": "Masukkan nomor telepon lalu klik \"Periksa\" untuk melihat status WhatsApp-nya."
     },
     "preview": {
-      "prefixed": "Akan diperiksa sebagai: <strong>+{{number}}</strong> (10 digit → otomatis diberi awalan 91)",
-      "kept": "Akan diperiksa sebagai: <strong>+{{number}}</strong> (12 digit → tidak diubah)",
+      "prefixed": "Akan diperiksa sebagai: <strong>+{{number}}</strong> (10 digit â†’ otomatis diberi awalan 91)",
+      "kept": "Akan diperiksa sebagai: <strong>+{{number}}</strong> (12 digit â†’ tidak diubah)",
       "digits": "Akan diperiksa sebagai: <strong>+{{number}}</strong> ({{digits}} digit)"
     },
     "prefixHint": {
@@ -1131,8 +1163,8 @@
       "numbersHint": "Tempel nomor telepon beserta kode negara, satu per baris atau dipisahkan koma. Maksimal {{max}} nomor per proses.",
       "parsed": "<strong>{{count}}</strong> nomor unik terdeteksi",
       "parsed_other": "<strong>{{count}}</strong> nomor unik terdeteksi",
-      "tenDigitAdded": "({{ten}} nomor 10 digit → +91 ditambahkan)",
-      "tenDigitAddedPreserved": "({{ten}} nomor 10 digit → +91 ditambahkan, {{twelve}} nomor 12 digit dipertahankan)",
+      "tenDigitAdded": "({{ten}} nomor 10 digit â†’ +91 ditambahkan)",
+      "tenDigitAddedPreserved": "({{ten}} nomor 10 digit â†’ +91 ditambahkan, {{twelve}} nomor 12 digit dipertahankan)",
       "tooMany": "Terlalu banyak nomor: {{parsed}} terdeteksi, maksimal {{max}} per proses. Hapus {{excess}} nomor untuk memulai.",
       "tooLong": "Dilewati, lebih dari {{max}} digit (bukan satu nomor): {{count}}. Tulis setiap nomor di barisnya sendiri.",
       "start": "Mulai Pemeriksaan Batch",
@@ -1198,7 +1230,7 @@
       "headlessDesc": "Jalankan browser tanpa UI terlihat (disarankan untuk produksi).",
       "sessionDataPath": "Path Data Sesi",
       "browserArgs": "Argumen Browser",
-      "noBrowser": "Engine ini terhubung via WebSocket — tidak memiliki browser, jadi tidak ada pengaturan headless atau argumen browser. Engine aktif diterapkan setelah restart.",
+      "noBrowser": "Engine ini terhubung via WebSocket â€” tidak memiliki browser, jadi tidak ada pengaturan headless atau argumen browser. Engine aktif diterapkan setelah restart.",
       "restartNote": "Mengganti engine berlaku setelah restart server.",
       "webVersion": "Build WhatsApp Web",
       "webVersionNative": "otomatis (default whatsapp-web.js)",
@@ -1226,7 +1258,7 @@
       "disabledDesc": "Aktifkan Redis untuk caching, antrian pesan BullMQ, penghitung rate limit, dan distribusi WebSocket multi-node.",
       "passwordOptional": "(opsional)",
       "bullMqUrlCopied": "URL dasbor Bull MQ disalin",
-      "bullMqUrlHint": "Buka dengan kunci API ADMIN — tab browser tidak dapat mengautentikasi."
+      "bullMqUrlHint": "Buka dengan kunci API ADMIN â€” tab browser tidak dapat mengautentikasi."
     },
     "storage": {
       "title": "Konfigurasi Penyimpanan",
@@ -1250,13 +1282,13 @@
       "disconnected": "Terputus",
       "disabled": "Dinonaktifkan"
     },
-    "envPinNote": "Disematkan oleh variabel lingkungan {{name}} — ini adalah nilai yang berjalan; perubahan dasbor tidak akan berlaku sampai variabel tersebut dihapus.",
+    "envPinNote": "Disematkan oleh variabel lingkungan {{name}} â€” ini adalah nilai yang berjalan; perubahan dasbor tidak akan berlaku sampai variabel tersebut dihapus.",
     "envPinFlagNote": "Disematkan oleh variabel lingkungan {{name}}: selama bernilai true dan layanan ini digunakan, container bawaan tetap dijalankan setiap kali server mulai, meskipun sakelar ini mati.",
-    "pendingRestartNote": "Tersimpan, tetapi belum diterapkan — restart server agar perubahan berlaku.",
+    "pendingRestartNote": "Tersimpan, tetapi belum diterapkan â€” restart server agar perubahan berlaku.",
     "pendingBuiltInNote": "Tersimpan, tetapi belum diterapkan: server saat ini berjalan dengan layanan eksternal, dan restart akan mengalihkannya ke container bawaan.",
     "pendingExternalNote": "Tersimpan, tetapi belum diterapkan: server saat ini berjalan dengan container bawaan, dan restart akan mengalihkannya ke layanan eksternal.",
     "migration": {
-      "title": "Perhatian — ini mengubah backend data",
+      "title": "Perhatian â€” ini mengubah backend data",
       "dbWarning": "Database baru dimulai kosong. Unduh cadangan data Anda saat ini sekarang (saat masih di database lama), lalu pulihkan setelah restart.",
       "storageWarning": "Berkas media yang ada tidak dipindahkan ke backend penyimpanan baru secara otomatis; berkas akan tetap di lokasi lama.",
       "downloadBackup": "Unduh cadangan terlebih dahulu",
@@ -1269,16 +1301,18 @@
       "exportFailed": "Gagal mengekspor data",
       "exportPartialTitle": "Cadangan kehilangan beberapa media",
       "exportPartial": "{{count}} payload lampiran melebihi anggaran media ekspor dan disimpan sebagai placeholder. Pesan dipulihkan; medianya tidak.",
+      "exportIncomplete": "Unduhan berakhir sebelum cadangan lengkap, sehingga tidak ada yang disimpan. Coba lagi.",
       "importFailed": "Gagal mengimpor data",
       "importOk": "Data diimpor",
       "importConfirm": "Mengimpor akan MENGGANTI semua data saat ini dengan cadangan ({{rows}} baris). Ini tidak dapat dibatalkan. Lanjutkan?",
       "invalidFile": "Berkas tersebut bukan cadangan data WhatsMsg yang valid.",
-      "importTooLarge": "Cadangan terlalu besar untuk batas permintaan. Tingkatkan BODY_SIZE_LIMIT di server dan coba lagi."
+      "importTooLarge": "Cadangan terlalu besar untuk batas permintaan. Tingkatkan BODY_SIZE_LIMIT di server dan coba lagi.",
+      "importStopped": "Server berhenti saat impor berjalan dan membatalkannya, jadi data Anda tidak berubah. Impor berkas yang sama lagi setelah server kembali aktif."
     },
     "restart": {
       "idleTitle": "Konfigurasi disimpan",
-      "restartingTitle": "Me-restart server…",
-      "waitingTitle": "Mohon tunggu…",
+      "restartingTitle": "Me-restart serverâ€¦",
+      "waitingTitle": "Mohon tungguâ€¦",
       "successTitle": "Server siap",
       "errorTitle": "Restart gagal",
       "idleDesc": "Konfigurasi telah disimpan ke <code>.env.generated</code>.<br/>Restart server diperlukan untuk menerapkan perubahan.",
@@ -1347,8 +1381,8 @@
     "installModal": {
       "title": "Instal plugin",
       "hint": "Unggah plugin yang dikemas sebagai .zip (dengan manifest.json). Plugin berjalan dalam sandbox setelah diaktifkan.",
-      "trustWarning": "Plugin berjalan dengan hak penuh proses gateway — sandbox menampung crash, bukan kode berbahaya. Instal hanya plugin yang Anda percayai.",
-      "choose": "Pilih berkas .zip…",
+      "trustWarning": "Plugin berjalan dengan hak penuh proses gateway â€” sandbox menampung crash, bukan kode berbahaya. Instal hanya plugin yang Anda percayai.",
+      "choose": "Pilih berkas .zipâ€¦",
       "tooLarge": "Berkas melebihi batas 5 MB.",
       "catalogHint": "Instal langsung dari katalog plugin WhatsMsg. Berkas .zip diambil sisi server melalui pengaman SSRF, lalu divalidasi dan di-sandbox.",
       "catalogTeaser": "Mencari plugin?",
@@ -1385,7 +1419,7 @@
       "saveActivation": "Simpan aktivasi",
       "perSessionTitle": "Konfigurasi per-sesi",
       "perSessionDesc": "Timpa konfigurasi global untuk sesi tertentu; field yang tidak diubah mewarisi nilai global.",
-      "selectSession": "Pilih sesi…",
+      "selectSession": "Pilih sesiâ€¦",
       "saveOverride": "Simpan override",
       "clearOverride": "Hapus override"
     },
@@ -1408,13 +1442,13 @@
         "verifyTokenPlaceholder": "Token yang di-echo provider saat verifikasi",
         "secret": "Secret ingress (opsional)",
         "secretPlaceholder": "Secret webhook provider (mis. Chatwoot)",
-        "secretHint": "Kosongkan untuk dibuat otomatis (ditampilkan sekali). Jika provider menetapkan secret webhook sendiri, tempel di sini — secret yang dibuat otomatis tidak akan cocok.",
+        "secretHint": "Kosongkan untuk dibuat otomatis (ditampilkan sekali). Jika provider menetapkan secret webhook sendiri, tempel di sini â€” secret yang dibuat otomatis tidak akan cocok.",
         "config": "Konfigurasi (JSON opsional)",
         "configPlaceholder": "{ }"
       },
       "created": {
         "title": "Instance dibuat",
-        "hint": "Salin secret sekarang — hanya ditampilkan sekali.",
+        "hint": "Salin secret sekarang â€” hanya ditampilkan sekali.",
         "secret": "Secret penandatanganan",
         "ingressUrls": "URL Ingress",
         "verifyToken": "Token verifikasi"
@@ -1461,14 +1495,14 @@
       "installed": "Terpasang",
       "noDownload": "Entri katalog ini tidak memiliki URL unduhan.",
       "noMatch": "Tidak ada plugin yang cocok dengan pencarian Anda.",
-      "searchPlaceholder": "Cari plugin…",
+      "searchPlaceholder": "Cari pluginâ€¦",
       "update": "Perbarui",
       "updateAvailable": "Pembaruan tersedia",
       "updated": "Plugin diperbarui"
     }
   },
   "search": {
-    "placeholder": "Cari pesan…",
+    "placeholder": "Cari pesanâ€¦",
     "loadMore": "Tampilkan lebih banyak ({{shown}} dari {{total}})",
     "empty": "Tidak ada pesan ditemukan.",
     "error": "Pencarian gagal. Coba lagi.",
@@ -1476,6 +1510,6 @@
     "scope": {
       "current": "Sesi ini"
     },
-    "loading": "Mencari…"
+    "loading": "Mencariâ€¦"
   }
 }

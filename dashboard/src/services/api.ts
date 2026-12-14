@@ -206,6 +206,59 @@ export interface TemplatePayload {
   footer?: string | null;
 }
 
+/** The capability vocabulary a key may be BLOCKED from; an empty list blocks nothing. */
+export const API_KEY_CAPABILITIES = [
+  'messages:read',
+  'messages:send',
+  'messages:edit',
+  'messages:delete',
+  'messages:moderate',
+  'chats:read',
+  'chats:manage',
+  'contacts:read',
+  'contacts:write',
+  'groups:read',
+  'groups:manage',
+  'groups:invite',
+  'sessions:read',
+  'sessions:create',
+  'sessions:lifecycle',
+  'sessions:pair',
+  'sessions:config',
+  'sessions:proxy',
+  'labels:read',
+  'labels:write',
+  'profile:write',
+  'catalog:read',
+  'catalog:send',
+  'templates:read',
+  'templates:write',
+  'webhooks:read',
+  'webhooks:write',
+  'automation:read',
+  'automation:write',
+  'channels:read',
+  'channels:write',
+  'status:read',
+  'status:send',
+  'status:delete',
+  'media:convert',
+  'calls:manage',
+  'search:read',
+  'events:read',
+  'audit:read',
+  'stats:read',
+  'settings:read',
+  'infra:read',
+  'infra:write',
+  'plugins:read',
+  'plugins:write',
+  'integrations:manage',
+  'apikeys:manage',
+] as const;
+
+export type ApiKeyCapability = (typeof API_KEY_CAPABILITIES)[number];
+
 export interface ApiKey {
   id: string;
   name: string;
@@ -214,6 +267,7 @@ export interface ApiKey {
   allowedIps?: string[];
   allowedSessions?: string[];
   allowedChats?: string[];
+  deniedPermissions?: ApiKeyCapability[];
   isActive: boolean;
   expiresAt?: string;
   lastUsedAt?: string;
@@ -351,6 +405,10 @@ export interface ChatMessage {
     call?: { video: boolean; missed: boolean };
     /** Business prompt choices (Baileys). Present on inbound prompts that offer buttons. */
     buttons?: Array<{ id: string; text: string }>;
+    /** The album a photo or video belongs to (Baileys); `index` only on an album this gateway sent. */
+    album?: { id: string; index?: number };
+    /** On an HD copy (Baileys): the id of the standard-quality message it copies. */
+    hdCopyOf?: string;
   };
 }
 
@@ -968,8 +1026,47 @@ const enc = encodeURIComponent;
 /** Safety cap on paginated chat and contact list walks so a non-terminating server cannot loop forever. */
 export const MAX_PAGINATED_LIST_ITEMS = 50_000;
 
+/** The rows each page of a list walk reads again from the page before (see requestAllPages). */
+const PAGE_OVERLAP = 100;
+
+/**
+ * Every row of a list route that answers at most 1000 rows, the first 1000 when no window is named: the first page
+ * goes out as the plain path, and a short page is the last one. A page still throttled after the retries fails the
+ * read with its 429, as a throttled first page does, so no caller shows a list cut short.
+ */
+async function requestAllPages<T extends { id: string }>(path: string): Promise<T[]> {
+  let lastError: unknown;
+  // Where the next page starts: a row deleted ahead of it while the walk runs moves the rows after it a place up, so
+  // each page after the first starts PAGE_OVERLAP rows back.
+  let from = 0;
+  // A row added while the walk runs moves the rows after it a place down, and the pages overlap: a row read again is
+  // left out of its page, so the walk's cap counts each row once.
+  const seen = new Set<string>();
+  const { items, throttled } = await fetchAllPages<T>(
+    async (limit, offset) => {
+      try {
+        const page = await request<T[]>(from === 0 ? path : `${path}?limit=${limit}&offset=${from}`);
+        const last = page.length < limit;
+        if (!last) from += limit - PAGE_OVERLAP;
+        const data = page.filter(row => {
+          if (seen.has(row.id)) return false;
+          seen.add(row.id);
+          return true;
+        });
+        return { data, total: last ? offset + data.length : Infinity };
+      } catch (err) {
+        lastError = err;
+        throw err;
+      }
+    },
+    { pageSize: 1000, maxItems: MAX_PAGINATED_LIST_ITEMS },
+  );
+  if (throttled) throw lastError;
+  return items;
+}
+
 export const sessionApi = {
-  list: () => request<Session[]>('/sessions'),
+  list: () => requestAllPages<Session>('/sessions'),
   get: (id: string) => request<Session>(`/sessions/${enc(id)}`),
   create: (name: string, options?: CreateSessionOptions) =>
     request<Session>('/sessions', {
@@ -1005,8 +1102,8 @@ export const sessionApi = {
     }),
   getStats: () => request<SessionStats>('/sessions/stats/overview'),
   getGroups: (id: string) =>
-    request<{ id: string; name?: string; linkedParentJID?: string | null }[]>(`/sessions/${enc(id)}/groups`),
-  // Operator route, Baileys only: whatsapp-web.js answers 501. Participants are WhatsApp ids (`…@c.us`).
+    requestAllPages<{ id: string; name?: string; linkedParentJID?: string | null }>(`/sessions/${enc(id)}/groups`),
+  // Operator route, on both engines. Participants are WhatsApp ids (`…@c.us`).
   createGroup: (id: string, name: string, participants: string[]) =>
     request<{ id: string; name: string }>(`/sessions/${enc(id)}/groups`, {
       method: 'POST',
@@ -1169,7 +1266,7 @@ export const sessionApi = {
 
 export const webhookApi = {
   listBySession: (sessionId: string) => request<Webhook[]>(`/sessions/${enc(sessionId)}/webhooks`),
-  listAll: () => request<Webhook[]>('/webhooks'),
+  listAll: () => requestAllPages<Webhook>('/webhooks'),
   create: (sessionId: string, data: CreateWebhookRequest) =>
     request<Webhook>(`/sessions/${enc(sessionId)}/webhooks`, {
       method: 'POST',
@@ -1301,6 +1398,7 @@ export const apiKeyApi = {
     allowedSessions?: string[];
     expiresAt?: string;
     allowedChats?: string[];
+    deniedPermissions?: ApiKeyCapability[];
   }) =>
     request<CreatedApiKey>('/auth/api-keys', {
       method: 'POST',
@@ -1316,6 +1414,7 @@ export const apiKeyApi = {
       /** null removes the expiry. */
       expiresAt?: string | null;
       allowedChats?: string[];
+      deniedPermissions?: ApiKeyCapability[];
     },
   ) =>
     request<ApiKey>(`/auth/api-keys/${enc(id)}`, {
@@ -1480,26 +1579,21 @@ export const infraApi = {
     request<{ status: 'ok' | 'error'; details: Record<string, { status: string }> }>('/health/ready', { signal }),
   // Data migration: export all Data-DB tables (call while still on the OLD database, before switching),
   // then import after the switch + restart. Used by the DB-switch migration guard so data isn't lost.
+  // The body is the backup file itself and is handed over unparsed, since it can run to hundreds of
+  // megabytes. Its first member is `exportedAt` and its last is `omittedInlineMedia`, the inline
+  // media payloads the export budget refused: non-zero means the rows are all there but some of
+  // their media is not, a state a restored archive cannot express, since the omitted marker is the
+  // same one media skipped on the way in gets.
   exportData: (includePluginSecrets = false) =>
-    request<{
-      exportedAt: string;
-      dataDbType: string;
-      tables: Record<string, unknown[]>;
-      counts: Record<string, number>;
-      // Optional tables absent from an older schema. Always present in the response; a non-empty
-      // list means the backup is partial, not that those tables were empty.
-      skippedTables: string[];
-      // Inline media payloads the export budget refused. Always present; non-zero means the rows are
-      // all there but some of their media is not — a state a restored archive cannot express, since
-      // the omitted marker is the same one media skipped on the way in gets.
-      omittedInlineMedia: { messages: number; messageBatches: number };
-    }>(includePluginSecrets ? '/infra/export-data?includePluginSecrets=true' : '/infra/export-data'),
+    requestBlob(includePluginSecrets ? '/infra/export-data?includePluginSecrets=true' : '/infra/export-data'),
   // 200 contract includes the orphan-engine reconciliation result (restartRequired / notices /
   // stopped+failed ids). 409 has several causes and the error's `code` distinguishes them:
   // IMPORT_WOULD_ORPHAN_ENGINES (live engines exist for sessions the backup would remove; the
   // message lists them) is the only one the caller retries with stopOrphans=true to stop those
-  // engines inside the request. IMPORT_ALREADY_RUNNING (another restore is in flight) and
-  // IMPORT_NESTED_TRANSACTION (another transaction holds the connection) leave nothing to retry.
+  // engines inside the request. IMPORT_ALREADY_RUNNING (another restore is in flight),
+  // IMPORT_NESTED_TRANSACTION (another transaction holds the connection) and IMPORT_SESSION_DELETE_RUNNING (a session
+  // is being deleted on PostgreSQL) leave nothing to retry with stopOrphans.
+  // 503 IMPORT_STOPPED: the gateway stopped during a SQLite restore and rolled it back.
   // force is deliberately NOT exposed: it leaves the engines writing into the restored tables until
   // a restart — the window stopOrphans exists to close.
   importData: (tables: Record<string, unknown[]>, options?: { stopOrphans?: boolean }) =>

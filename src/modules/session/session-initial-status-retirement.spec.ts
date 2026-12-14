@@ -74,6 +74,7 @@ describe('initial status replies after engine retirement', () => {
       query[method].mockReturnValue(query);
     }
     const manager = {
+      query: jest.fn().mockResolvedValue([{ shared: true }]),
       delete: jest.fn().mockResolvedValue({ affected: 0 }),
       remove: jest.fn(() => {
         row = null;
@@ -82,6 +83,7 @@ describe('initial status replies after engine retirement', () => {
     };
     const dataSource = {
       options: { type: 'postgres' },
+      query: jest.fn().mockResolvedValue([{ shared: true }]),
       getRepository: (target: unknown) => ({
         target,
         find: jest.fn().mockResolvedValue([]),
@@ -110,7 +112,7 @@ describe('initial status replies after engine retirement', () => {
       dataSource as never,
       factory as never,
       registry,
-      {} as never,
+      { clear: jest.fn() } as never,
       {} as never,
       state as never,
       state as never,

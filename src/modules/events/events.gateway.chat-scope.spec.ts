@@ -3,6 +3,7 @@ import type { Server, Socket } from 'socket.io';
 import { CHAT_IDS_MEMO_TTL_MS, EventsGateway } from './events.gateway';
 import {
   WS_RESTRICTED_CACHE_TTL_MS,
+  WS_RESTRICTED_HEARTBEAT_MS,
   WS_RESTRICTED_NODES_KEY,
   WS_RESTRICTED_NODE_KEY_PREFIX,
   WsRestrictedPresenceTracker,
@@ -203,6 +204,22 @@ describe('chat-scoped WebSocket rooms', () => {
     expect(events(unrestricted)).toHaveLength(2);
   });
 
+  it('delivers a chat update only to keys whose chats include the chat it names', async () => {
+    const inside = await connect('inside', [PHONE]);
+    const outside = await connect('outside', [OTHER]);
+    const unrestricted = await connect('unrestricted', null);
+    gateway.emitChatUpdate('s1', { chatId: PHONE, muted: true, muteExpiration: 0, archived: false });
+    gateway.emitChatUpdate('s1', { chatId: '', muted: false, archived: true });
+    await flush();
+    expect(events(inside).map(frame => frame.payload.event)).toEqual(['chat.update']);
+    expect(events(inside).map(frame => frame.payload.data)).toEqual([
+      expect.objectContaining({ chatId: PHONE, muted: true }),
+    ]);
+    expect(events(outside)).toHaveLength(0);
+    // An unrestricted key hears both, the update that names no chat included.
+    expect(events(unrestricted)).toHaveLength(2);
+  });
+
   it('delivers receipts only to named subscriptions within the allowed session and chat', async () => {
     const group = '120363000000000001@g.us';
     const named = await connect('named', [group], ['s1'], 's1', ['message.receipt']);
@@ -260,27 +277,42 @@ describe('chat-scoped WebSocket rooms', () => {
     // The socket holds nothing, so unsubscribing cannot make this fit: the reply names what each event
     // costs this key and the way out.
     const { message } = refused as { message: string };
-    expect(message).toContain('every event 900 subscriptions');
+    expect(message).toContain('every event 450 subscriptions');
     expect(message).toContain('name fewer events or use "*"');
     expect(message).not.toContain('unsubscribe');
   });
 
+  it('joins one room per allowed phone, which delivery reaches under either spelling', async () => {
+    const chats = Array.from({ length: 450 }, (_, index) => `62811${String(index).padStart(7, '0')}@c.us`);
+    // A blocked capability expands "*" to the permitted chat events, so each allowed chat costs one room per event.
+    current.blocked = { ...key('blocked', chats), deniedPermissions: ['messages:read'] } as ApiKey;
+    const client = socket('blocked');
+    clients.push(client);
+    await gateway.handleConnection(client as unknown as Socket);
+
+    expect(await subscribe(client)).toMatchObject({ type: 'subscribed' });
+    gateway.emitChatUpdate('s1', { chatId: '628110000007@s.whatsapp.net', muted: true, archived: false });
+    await flush();
+
+    expect(events(client).map(frame => frame.payload.event)).toEqual(['chat.update']);
+  });
+
   it('does not suggest "*" to a key whose allowlist alone is over the cap', async () => {
-    // A list stored before allowedChats was bounded: its address forms exceed what one socket may hold,
-    // so even one event never fits and only a shorter list helps.
-    const chats = Array.from({ length: 2100 }, (_, index) => `62811${String(index).padStart(7, '0')}@c.us`);
+    // A list stored before allowedChats was bounded: its chats exceed what one socket may hold, so even one event
+    // never fits and only a shorter list helps.
+    const chats = Array.from({ length: 4100 }, (_, index) => `62811${String(index).padStart(7, '0')}@c.us`);
     const restricted = await connect('restricted', chats);
     const refused = await subscribe(restricted, ['*']);
     expect(refused).toMatchObject({ type: 'error', code: 'TOO_MANY_SUBSCRIPTIONS' });
     const { message } = refused as { message: string };
-    expect(message).toContain('every event 4200 subscriptions');
+    expect(message).toContain('every event 4100 subscriptions');
     expect(message).toContain('shorten the allowlist');
     expect(message).not.toContain('use "*"');
     expect(message).not.toContain('unsubscribe');
   });
 
   it('tells a subscriber that is over the cap because of what it already holds to unsubscribe first', async () => {
-    const chats = Array.from({ length: 450 }, (_, index) => `62811${String(index).padStart(7, '0')}@c.us`);
+    const chats = Array.from({ length: 900 }, (_, index) => `62811${String(index).padStart(7, '0')}@c.us`);
     const restricted = await connect('restricted', chats);
     // The wildcard subscription holds 900 rooms; four more events add 3600, each frame within the cap alone.
     const fourEvents = ['message.received', 'message.sent', 'message.ack', 'message.revoked'];
@@ -554,13 +586,20 @@ describe('chat-scoped WebSocket rooms', () => {
         expect(events(remote)).toHaveLength(1);
         expect(events(unrestricted)).toHaveLength(2);
 
-        // Remote node crashes and its lease expires -> dead member pruned and lookups skipped again.
+        // Remote node crashes and its lease expires -> dead member pruned. A lease can also run out while Redis refuses
+        // its renewal, which this node may not have seen: the chat fans out until one heartbeat has passed.
         redis.strings.delete(`${WS_RESTRICTED_NODE_KEY_PREFIX}node-b:1111`);
         now += WS_RESTRICTED_CACHE_TTL_MS + 1;
         gateway.emitMessage('s1', { chatId: PHONE, id: 'after-expiry' });
         await flush();
+        // The chat's ids were expanded a moment ago: the memo answers.
         expect(resolveIds).toHaveBeenCalledTimes(1);
-        expect(events(remote)).toHaveLength(1);
+        expect(events(remote)).toHaveLength(2);
+        // The node did not register again within that heartbeat -> fan-out skipped again.
+        now += WS_RESTRICTED_HEARTBEAT_MS;
+        gateway.emitMessage('s1', { chatId: PHONE, id: 'after-heartbeat' });
+        await flush();
+        expect(events(remote)).toHaveLength(2);
 
         // Redis errors -> fails open and runs chat-room fan-out cleanly.
         now += WS_RESTRICTED_CACHE_TTL_MS + 1;
@@ -757,7 +796,7 @@ describe('chat-scoped WebSocket rooms', () => {
     expect([...client.rooms].filter(room => room.startsWith('session:'))).toEqual([]);
     const many = await connect(
       'many',
-      Array.from({ length: 400 }, (_, i) => `${628100000000 + i}@c.us`),
+      Array.from({ length: 700 }, (_, i) => `${628100000000 + i}@c.us`),
     );
     const response = await subscribe(many, [
       'message.received',

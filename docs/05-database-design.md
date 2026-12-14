@@ -63,6 +63,7 @@ OpenWA v0.2+ implements a **dual-database architecture** that separates boot con
 │                             │ • lid_mappings (engine)           │
 │                             │ • chat_states (engine)            │
 │                             │ • automation_rules                │
+│                             │ • pacing_chat_spellings           │
 └─────────────────────────────┴───────────────────────────────────┘
 ```
 
@@ -89,9 +90,11 @@ others.
 
 #### SQLite Journal Mode (WAL)
 
-OpenWA opens all file-backed SQLite databases (`main.sqlite`, `openwa.sqlite`, and CLI migration connections) in **WAL** (`Write-Ahead Logging`) mode with `PRAGMA synchronous = NORMAL` by default, tightening the database file to mode `0600` before enabling WAL so the `-wal` and `-shm` sidecars inherit owner-only permissions. During clean shutdown, OpenWA runs `PRAGMA wal_checkpoint(TRUNCATE)` on each initialized SQLite connection so committed WAL frames are flushed back into the main database file.
+OpenWA opens all file-backed SQLite databases (`main.sqlite`, `openwa.sqlite`, and CLI migration connections) in **WAL** (`Write-Ahead Logging`) mode with `PRAGMA synchronous = NORMAL` and `PRAGMA journal_size_limit = 67108864` by default (a log that grew while a long read such as a data export held it back is cut to 64 MiB once it starts over), tightening the database file to mode `0600` before enabling WAL so the `-wal` and `-shm` sidecars inherit owner-only permissions. During clean shutdown, OpenWA runs `PRAGMA wal_checkpoint(TRUNCATE)` on each initialized SQLite connection so committed WAL frames are flushed back into the main database file. When the filesystem cannot hold WAL, SQLite keeps the journal mode it had, and OpenWA uses `synchronous = FULL`, as under any mode but WAL, and logs a warning naming that mode at boot; the gateway still starts.
 
 For deployments storing SQLite files on network filesystems (such as NFS or SMB) where WAL shared-memory locking is unsupported, set `SQLITE_JOURNAL_MODE=DELETE`. OpenWA explicitly runs `PRAGMA journal_mode = DELETE` and `PRAGMA synchronous = FULL` on open, converting an existing WAL database cleanly back to rollback-journal mode.
+
+A message that keeps its media inline stores it ahead of most of its columns, and SQLite reads from the disk on the thread that asks, so on a large history read from a slow disk a statement over such rows holds the whole gateway while it reads. With a file-backed data database in WAL mode, the reads that walk those rows (statistics, search, message lists, media downloads, batch status and the chat list after a restart) are made on worker threads that read the same file beside the shared connection, and the rows a receipt, reaction, edit, delete, history sync, retention prune, chat purge, session delete or restore changes are read by a worker thread first, so the main thread finds them cached, as are the webhook delivery rows a delivery, the sweep of stranded deliveries or a redrive reads. A worker thread reads the data committed before its statement; with `SQLITE_JOURNAL_MODE=DELETE`, an in-memory database, a transaction open on the shared connection or a restore holding it, these reads run on the main thread as before, and so do they for a minute after a worker thread could not open the file or ended before it answered.
 
 | Setting               | Default | Allowed Values  | Description                                                               |
 | --------------------- | ------- | --------------- | ------------------------------------------------------------------------- |
@@ -167,7 +170,7 @@ OpenWA provides endpoints for migrating data between database types:
 
 ```bash
 # 1. Export from current database
-curl -s 'http://localhost:2785/api/infra/export-data' \
+curl -fsS 'http://localhost:2785/api/infra/export-data' \
   -H 'X-API-Key: YOUR_KEY' > backup.json
 
 # 2. Change database configuration (SQLite → PostgreSQL or vice versa)
@@ -219,7 +222,7 @@ Every timestamp column on the PostgreSQL data connection is `timestamp without t
 
 - a JS `Date` parameter is bound as UTC (`parseInputDatesAsUTC`), so an app-written column such as `sessions.connectedAt` holds UTC wall-clock time whatever zone the host runs in;
 - a naive timestamp is parsed back as UTC, through a parser registered for the scalar `timestamp` OID only (the `timestamp[]` OID keeps the driver's array parser; the schema has no such column);
-- every pooled connection issues `SET TIME ZONE 'UTC'` on connect, through the pool's own connect hook so that a socket failure or a refused statement fails the acquire instead of the process. That is what makes the server-side `DEFAULT now()` behind each `@CreateDateColumn`/`@UpdateDateColumn` write UTC too. Boot reads the effective `TimeZone` back, at two instants six months apart so a zone that merely reads +00 in winter is caught, and fails if it is not UTC; a pin that a pooler or a server-side default overrode cannot pass unnoticed.
+- every pooled connection issues `SET TIME ZONE 'UTC'` on connect, and `SET datestyle = 'ISO'` with it (the parsers read only the ISO output style, and under a server, database or role default of another style every timestamp would read as null), through the pool's own connect hook so that a socket failure or a refused statement fails the acquire instead of the process. That is what makes the server-side `DEFAULT now()` behind each `@CreateDateColumn`/`@UpdateDateColumn` write UTC too. Boot reads the effective `TimeZone` back, at two instants six months apart so a zone that merely reads +00 in winter is caught, and fails if it is not UTC; a zone that a pooler or a server-side default overrode cannot pass unnoticed.
 
 Three `@CreateDateColumn`/`@UpdateDateColumn` columns are filled by the app rather than by that default: `lid_mappings.updatedAt`, `chat_states.updatedAt` and `baileys_stored_messages.createdAt` reach the database through an `upsert` (for a negative `lid_mappings` result, an insert and an update) that passes the value, so the default behind them never fires and they follow the binding rule above instead of the session zone.
 
@@ -287,6 +290,8 @@ erDiagram
         timestamp createdAt
         varchar mediaPath
         varchar mediaMimetype
+        json engineRef
+        varchar echoOf
     }
 
     API_KEY {
@@ -298,6 +303,7 @@ erDiagram
         simple_array allowedIps
         simple_array allowedSessions
         simple_array allowedChats
+        simple_array deniedPermissions
         boolean isActive
         timestamp expiresAt
         timestamp lastUsedAt
@@ -325,7 +331,7 @@ erDiagram
     }
 ```
 
-Only `webhooks`, `templates`, `automation_rules` and `baileys_stored_messages` declare an `ON DELETE CASCADE` foreign key to `sessions.id`. `messages`, `message_batches`, `chat_states`, `status_updates`, `webhook_outbox_events`, `webhook_delivery_failures`, `integration_delivery_failures` and `send_idempotency_keys` reference it through a plain `sessionId` (`session_id` on `message_batches`) with no foreign key. Deleting a session through the API removes their rows explicitly; a raw `DELETE FROM sessions` leaves them behind.
+Only `webhooks`, `templates`, `automation_rules`, `pacing_chat_spellings` and `baileys_stored_messages` declare an `ON DELETE CASCADE` foreign key to `sessions.id`. `messages`, `message_batches`, `chat_states`, `status_updates`, `webhook_outbox_events`, `webhook_delivery_failures`, `integration_delivery_failures` and `send_idempotency_keys` reference it through a plain `sessionId` (`session_id` on `message_batches`) with no foreign key. Deleting a session through the API removes their rows explicitly; a raw `DELETE FROM sessions` leaves them behind.
 
 ## 5.3 Table Specifications
 
@@ -507,6 +513,7 @@ CREATE TABLE webhooks (
   "presence.update",
   "event.response",
   "poll.vote",
+  "chat.update",
   "group.join",
   "group.leave",
   "group.update",
@@ -544,6 +551,26 @@ CREATE TABLE automation_rules (
 
 ---
 
+### 5.3.2b pacing_chat_spellings
+
+Pairs of chat ids the send-pacing cold-reachout rule reads as one contact of a session: a number
+WhatsApp resolved to another (`written` to `filed`), or an id an earlier version filed sends under as
+written. A row is stored once a send shows the pairing, while send pacing has a cold-reachout cap, so
+history under either id still counts after a restart.
+
+```sql
+CREATE TABLE pacing_chat_spellings (
+    "sessionId" VARCHAR NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    written VARCHAR NOT NULL,
+    filed VARCHAR NOT NULL,
+    "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+    PRIMARY KEY ("sessionId", written)
+);
+CREATE INDEX "IDX_pacing_chat_spellings_filed" ON pacing_chat_spellings ("sessionId", filed);
+```
+
+---
+
 ### 5.3.3 messages
 
 Stores message history. With `STORE_EPHEMERAL_MESSAGES=false`, a message received in a disappearing-messages chat is neither stored nor dispatched (the Baileys engine keeps no copy of it in `baileys_stored_messages` either), a history sync skips such messages, and the echo of a send made from the linked phone there is dispatched but not stored. A send made through the API's message send routes into such a chat (single or bulk) is still stored, because those routes write their own row. A product send (`POST .../messages/send-product`) writes none and is dropped like a phone-side send (see [06 - API Specification](./06-api-specification.md)). This is a **plain (non-partitioned)** table — the same schema on SQLite and PostgreSQL.
@@ -566,7 +593,9 @@ CREATE TABLE messages (
     status VARCHAR NOT NULL DEFAULT 'sent',          -- pending | sent | delivered | read | failed
     "createdAt" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     "mediaPath" VARCHAR,                  -- nullable; storage key of the archived media copy
-    "mediaMimetype" VARCHAR               -- nullable; mimetype of that archived copy
+    "mediaMimetype" VARCHAR,              -- nullable; mimetype of that archived copy
+    "engineRef" TEXT,                     -- nullable JSON; see below
+    "echoOf" VARCHAR                      -- nullable; see below
 );
 
 -- Indexes (declared on the entity). Names TypeORM derives are hashes, not readable slugs —
@@ -585,12 +614,17 @@ CREATE INDEX "IDX_messages_status_createdAt" ON messages(status, "createdAt");  
 CREATE INDEX "IDX_befd307485dbf0559d17e4a4d2" ON messages(status);
 CREATE INDEX "IDX_messages_createdAt" ON messages("createdAt");   -- createdAt-only stats aggregates
 CREATE INDEX "IDX_messages_mediaPath" ON messages("mediaPath") WHERE "mediaPath" IS NOT NULL;   -- partial; chat-media orphan sweep
+CREATE INDEX "IDX_messages_echoOf" ON messages("echoOf") WHERE "echoOf" IS NOT NULL;   -- partial; pending-message reaper's merge of sent rows
 
 -- Inbound dedup (issue #464): one row per ("sessionId", "waMessageId").
 -- NULL "waMessageId" rows are exempt (SQL treats NULLs as distinct).
 CREATE UNIQUE INDEX "UQ_messages_sessionId_waMessageId"
     ON messages("sessionId", "waMessageId");
 ```
+
+`engineRef` is set only on a row a `message:received` or `message:sent` handler filed under another chat, direction or author than the engine reported, or whose `from` or `to` it rewrote: it holds the engine's `{ chatId, direction, author }`. A revoke, edit, reaction, receipt or history tombstone for that message is judged by it, never by the columns the handler chose (see [19 - Plugin Architecture](./19-plugin-architecture.md)). It is also set, as `{ chatId, direction, addressed: true }`, on the row of an API send the engine delivered to another chat than the one the row is filed under (the contact's lid, for a send addressed by phone number): the row keeps the chat the caller addressed, a change is judged by both chats, foreign only when both say so, and a follow-up through the API that names the row's chat acts in the delivered one. Every other row, and every row written before the column existed, keeps `NULL` and is judged by its own columns; a whatsapp-web.js row without one also takes changes naming the chat its id names, where its `from` or `to` names it too. No API read returns it (the entity column is `select: false`); a data export carries it and an import restores it.
+
+`echoOf` is set on the row of an API send whose message id the own-send echo's row took first, while what the send stored (the media bytes, a quote, a poll) is not yet merged onto that row: the row is `sent`, with no message id. The send merges it and drops it at once; when that fails, the pending reaper's sweep does so for rows older than a minute, or gives the row the message id when the echo row is gone. With `MESSAGE_REAPER_INTERVAL_MS=0` such a row stays beside the echo row. No API read returns the column (`select: false`); a data export carries it and an import restores it.
 
 > [!NOTE]
 > There is **no** PostgreSQL RANGE partitioning, `create_messages_partition()` function, or `pg_cron` schedule in OpenWA. `messages` is a single plain table on both backends. The `timestamp` column uses a `bigint→number` value transformer so the REST/SDK/MCP contract returns a JS number on both SQLite and PostgreSQL.
@@ -621,6 +655,7 @@ CREATE TABLE api_keys (
     "allowedIps" TEXT,                             -- simple-array (comma-joined), null = any IP
     "allowedSessions" TEXT,                        -- simple-array, null = all sessions
     "allowedChats" TEXT,                           -- simple-array, null = all chats
+    "deniedPermissions" TEXT,                      -- simple-array, null = nothing blocked
     "isActive" BOOLEAN NOT NULL DEFAULT 1,
     "expiresAt" DATETIME,
     "lastUsedAt" DATETIME,
@@ -633,7 +668,7 @@ CREATE UNIQUE INDEX "IDX_api_keys_keyHash" ON api_keys("keyHash");
 ```
 
 > [!NOTE]
-> Access control is **role-based** (`admin` / `operator` / `viewer`), optionally scoped by `allowedIps`, `allowedSessions` and `allowedChats`. There is no granular `permissions` string array — see [04 - Security Design](./04-security-design.md) for what each role can do.
+> Access control is **role-based** (`admin` / `operator` / `viewer`), optionally scoped by `allowedIps`, `allowedSessions` and `allowedChats`, and optionally limited by a capability blocklist in `deniedPermissions` (47 capabilities across messages, chats, contacts, groups, sessions, labels, profile, catalog, templates, webhooks, automation, channels, status, media, calls, search, events, audit, stats, settings, infrastructure, plugins, integrations and key management). An empty/absent `deniedPermissions` blocks nothing, so the role and scopes alone decide access — see [04 - Security Design](./04-security-design.md) for the full matrix.
 
 ---
 
@@ -677,7 +712,9 @@ synchronize pass after the chain replaces them with the TypeORM-derived hash nam
 `api_key_updated`, `api_key_used`, `api_key_revoked`, `api_key_deleted`, `api_key_auth_failed`, capped
 at 10 rows per client IP per minute for a REST, queue-dashboard or MCP rejection that names no stored
 key, where a rejection of a stored key is recorded every time, and at 10 per client IP per minute for
-any rejection on `/api/health`), session
+any rejection on `/api/health`; the dashboard's signed-out `GET /api/auth/session` check, a request
+carrying no API key and no `openwa_session` cookie, writes none), dashboard browser sessions (`browser_session_created`; `browser_session_ended`,
+written only when a logout or a replacing login revoked a live session, under the key that session belonged to), session
 lifecycle (`session_created`, `session_started`, `session_stopped`, `session_force_killed`,
 `session_logged_out`, `session_deleted`, `session_qr_generated`, `session_connected`,
 `session_disconnected`, `session_config_updated`), WhatsApp-imposed account restrictions (`session_restricted`,
@@ -719,7 +756,7 @@ CREATE TABLE message_batches (
     batch_id VARCHAR NOT NULL,
     session_id VARCHAR NOT NULL,
     status VARCHAR NOT NULL DEFAULT 'pending',   -- pending | processing | completed | cancelled | failed
-    messages JSONB NOT NULL,                     -- [{ chatId, type, content, variables? }]
+    messages JSONB NOT NULL,                     -- [{ chatId, writtenAs?, type, content, variables? }]
     options JSONB,                               -- { delayBetweenMessages, randomizeDelay, stopOnError }
     progress JSONB,                              -- { total, sent, failed, pending, cancelled }
     results JSONB,                               -- [{ chatId, status, messageId?, error?, sentAt? }]
@@ -737,6 +774,8 @@ CREATE INDEX "IDX_message_batches_session_id_status" ON message_batches(session_
 
 > [!NOTE]
 > Batch-id uniqueness is **scoped to the session**, not global — one session cannot deny a batch id to another, so the same `batch_id` may exist under different sessions.
+
+Each `messages` entry holds its `chatId` in the form a send first files it under, and `writtenAs`, the id as the request wrote it, when the two differ. Both stay in the row and in a data export.
 
 **Batch Status Values:**
 
@@ -757,15 +796,15 @@ The data connection also owns:
 - **`templates`** — reusable message templates (`src/modules/template/entities/template.entity.ts`), with a unique constraint on `(sessionId, name)` — one template name per session.
 - **`status_updates`** — inbound status/story broadcasts with a 24-hour TTL (`src/modules/status-store/entities/status-update.entity.ts`); unique on `(sessionId, waStatusId)`. Attached media is stored via `StorageService`, not in the row.
 - **`webhook_delivery_failures`**: durable record of a webhook delivery that exhausted its retries, or was not sent (attempts 0) (`src/modules/webhook/entities/webhook-delivery-failure.entity.ts`), surfaced via the ADMIN `GET /webhooks/delivery-failures`. A shed or shutdown-refused delivery is replayed by the outbox until its replay budget runs out; an oversize payload or a preflight failure on first dispatch is retired after its failure record is stored. A later successful delivery removes the row. While `WEBHOOK_FAILURE_PAYLOAD_RETENTION_HOURS` > 0 (default 0), a terminal row (attempts > 0) also keeps the pre-hook event data in `payload` (never selected by the listing, which reports `replayable` instead) so ADMIN `POST /webhooks/delivery-failures/redrive` can replay it with the stored idempotency key; the payload is cleared once that window passes and the row stays.
-- **`webhook_outbox_events`**: the outbound delivery record (`src/modules/webhook/entities/webhook-outbox-event.entity.ts`). A successfully written `pending` row holds pre-hook event data before the attempt. Enqueue changes it to `queued` without dropping the payload. For an ordinary dispatch, delivery success, subscription invalidation or a successfully recorded terminal failure retires the copy; failed terminal recording leaves it available for reconciliation. A sweep replay sent directly (the queue off, or its enqueue failed) that fails keeps the copy pending until the replay budget is spent, and a delivered redrive of the event also retires it. The reconciler checks the stored job before replaying queued work and reuses its idempotency key. Settled rows drop their payload and are pruned on age (§5.7). Message persistence and outbox insertion remain separate transactions.
-- **`send_idempotency_keys`**: one claimed `Idempotency-Key` per `(sessionId, idempotencyKey)` (unique) from the opt-in header on the message send routes (`src/modules/message/entities/send-idempotency-key.entity.ts`). The insert that wins the unique key runs the send; the row then holds `state` (`pending`, `completed` with the `responseBody` replayed to retries, or `failed` when the outcome is unknown), the `route` and a SHA-256 `requestHash` of route and body. Rows expire 24 hours after the claim (`expiresAt`) and are pruned hourly (§5.7). Not exported by `GET /infra/export-data`; a replace-all import keeps the claims of the sessions it restores and removes the others.
+- **`webhook_outbox_events`**: the outbound delivery record (`src/modules/webhook/entities/webhook-outbox-event.entity.ts`). A successfully written `pending` row holds pre-hook event data before the attempt. Enqueue changes it to `queued` without dropping the payload. For an ordinary dispatch, delivery success, subscription invalidation or a successfully recorded terminal failure retires the copy; failed terminal recording leaves it available for reconciliation. A sweep replay sent directly (the queue off, or its enqueue failed) that fails keeps the copy pending until the replay budget is spent, and a delivered redrive of the event also retires it. The reconciler checks the stored job before replaying queued work and reuses its idempotency key. Settled rows drop their payload and are pruned on age (§5.7). A message the engine hands over is written in one transaction with the outbox rows of its `message.received` or `message.sent` deliveries. When the session's webhooks cannot be read, that transaction fails, or an API send stored the message row first, the outbox row is written afterwards by the delivery, as for every other event.
+- **`send_idempotency_keys`**: one claimed `Idempotency-Key` per `(sessionId, idempotencyKey)` (unique) from the opt-in header on the message send routes (`src/modules/message/entities/send-idempotency-key.entity.ts`). The insert that wins the unique key runs the send; the row then holds `state` (`claimed` until the send hands its message to the engine, `pending` from then, `completed` with the `responseBody` replayed to retries, or `failed` when the outcome is unknown), the `route` and a SHA-256 `requestHash` of route and body. Rows expire 24 hours after the claim (`expiresAt`) and are pruned hourly (§5.7). Not exported by `GET /infra/export-data`; a replace-all import keeps the claims of the sessions it restores and removes the others.
 - **`plugin_instances`** — one configured instance of an adapter plugin, keyed `${pluginId}:${instanceId}` (`src/modules/integration/entities/plugin-instance.entity.ts`); holds the host-minted ingress HMAC secret, masked on API reads.
 - **`ingress_events`** — persist-before-ack durable row and inbound dedup oracle, unique on `(pluginId, instanceId, providerDeliveryId)` (`src/modules/integration/entities/ingress-event.entity.ts`). The full payload is retired to `NULL` once dispatch is settled, leaving a slim dedup marker.
 - **`conversation_mappings`** — bidirectional WA-chat ↔ provider-conversation mapping plus handover state (`src/modules/integration/entities/conversation-mapping.entity.ts`).
-- **`integration_delivery_failures`**: DLQ-of-record for failed inbound (ingress) deliveries, the rows the instance redrive replays; only the ingress path writes it, and only as `inbound`. A data import restores each row's `direction` as stored, and redrive replays only `inbound` rows (`src/modules/integration/entities/integration-delivery-failure.entity.ts`).
+- **`integration_delivery_failures`**: DLQ-of-record for failed inbound (ingress) deliveries, the rows the instance redrive replays; only the ingress path writes it, and only as `inbound`. A data import restores each row's `direction` as stored, and redrive replays only `inbound` rows (`src/modules/integration/entities/integration-delivery-failure.entity.ts`). `claimedAt` is set while a redrive dispatches the row and cleared when it retires the row or puts it back; a data import restores rows without it.
 - **`baileys_stored_messages`** — Baileys engine message store — the serialized WAMessage proto (`src/engine/adapters/baileys-stored-message.entity.ts`); present only when the Baileys engine is used. With `STORE_EPHEMERAL_MESSAGES=false` it keeps no copy of a message received in a disappearing-messages chat; what the account sent there through the API's message send routes (a product send included) or typed on its phone, and a status, keep theirs. (Credentials live on the filesystem, not here.)
 - **`lid_mappings`** — LID↔phone-number identity mappings (`src/engine/identity/lid-mapping.entity.ts`).
-- **`chat_states`** (engine): per-session mute, archive and pin state of each Baileys chat (`src/engine/adapters/baileys-chat-state.entity.ts`), keyed `(sessionId, chatId)`. `chatId` is the person's phone JID (`<phone>@s.whatsapp.net`) whenever their lid resolves, so a state WhatsApp syncs under the lid and one set through the phone number land on the same row; it stays `<lid>@lid` while the lid is unresolved, and a row found under the lid later is folded onto the phone JID on the chat's next change (reads and the fold take each field from the newest row that observed it: `observed` lists the fields a row has seen, and null, on a row not written since the column was added, means the fields it holds a set value for; the next write that can read the row records the list). WhatsApp does not re-deliver that state, so it is kept in backups. A chat deleted on the phone or through the API keeps its row with the state reset and `deletedAt` set (epoch ms): the gateway keeps the chat's stored messages, and one from before the deletion must neither key a chat write nor list the chat again. A later message re-creates the chat and the row goes, so it starts clean.
+- **`chat_states`** (engine): per-session mute, archive and pin state of each Baileys chat (`src/engine/adapters/baileys-chat-state.entity.ts`), keyed `(sessionId, chatId)`. `chatId` is the person's phone JID (`<phone>@s.whatsapp.net`) whenever their lid resolves, so a state WhatsApp syncs under the lid and one set through the phone number land on the same row; it stays `<lid>@lid` while the lid is unresolved, and for a lid whose phone the gateway maps to more than one lid (a reassigned number: each holder's chat keeps its own row, and reads the phone's row as well, which holds what was written before the phone gained its second lid); otherwise a row found under the lid later is folded onto the phone JID on the chat's next change (reads and the fold take each field from the newest row that observed it: `observed` lists the fields a row has seen, and null, on a row not written since the column was added, means the fields it holds a set value for; the next write that can read the row records the list). WhatsApp does not re-deliver that state, so it is kept in backups. A chat deleted on the phone or through the API keeps its row with the state reset and `deletedAt` set to the deletion's date (epoch ms: the time of the newest message it covered, or of a later send it named; when it was made is kept in memory only): the gateway keeps the chat's stored messages, and one from before the deletion must neither key a chat write nor list the chat again. A later message re-creates the chat, which starts clean: `deletedAt` clears and, for the chat of a person (a phone or a lid), the row holds the deletion's date in `deletionFloor` (just under the message's own time when that is earlier), the floor of the chat's messages, so what the deleted conversation left under another spelling of the chat stays out of the list while the chat's other spelling holds a message from after it, a restart included. A group or a channel has no other spelling but keeps the floor all the same, which refuses an update of the chat from before the deletion after a restart too. A deletion the gateway learns of after the message that re-created the chat sets no `deletedAt`, and resets the mute, archive and pin an action set before the deletion was made while the process still holds that action's time; when another spelling of the contact holds a message the deletion covered or named and none from after the range it covered, it leaves in `deletionFloor` the end of the range it covered, or the time of the latest send it named when that is later, held below the earliest message after that range among the newest ones the gateway keeps for each spelling of the chat. A row that holds nothing but the floor is no chat by itself and is not listed, and the next deletion of the chat resets it. A mute, archive, pin or unread mark set after the deletion re-creates it too when the gateway hears of it once it has applied the deletion, and its row keeps that state beside `deletedAt` and the date in `deletionFloor` too, which lists the chat after a restart as well, whatever its state says by then, until a later message clears it, moving the date to `deletionFloor` for the chat of a person (after a restart too), as the date is the floor of the messages the chat has none newer than; one it hears of in the same sync as the deletion, or before it, leaves the chat listed, with only the states set before the deletion was made reset, as above.
 
 `lid_mappings.isReported` distinguishes engine mapping reports from cache-only display data. Phone/LID alias authorization, candidate expansion and list filters use only reported mappings. A conflicting cached phone revokes alias trust without replacing the stored phone, and a later actual report restores it. The migration conservatively marks older mixed-origin rows as display data; backups carry the flag, and older backups restore with alias access disabled until a new report arrives.
 
@@ -953,16 +992,16 @@ flowchart LR
 
 OpenWA runs **two separate TypeORM connections**, each with its own migrations directory and CLI DataSource:
 
-| Connection | DataSource            | Migrations dir                  | Owns                                                                                                                                                                                                                                                                                                                                                      |
-| ---------- | --------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **main**   | `data-source-main.ts` | `src/database/migrations-main/` | `api_keys`, `audit_logs`, `browser_sessions`, always SQLite (`./data/main.sqlite` by default)                                                                                                                                                                                                                                                             |
-| **data**   | `data-source.ts`      | `src/database/migrations/`      | `sessions`, `webhooks`, `messages`, `message_batches`, `templates`, `status_updates`, `automation_rules`, `webhook_delivery_failures`, `webhook_outbox_events`, `send_idempotency_keys`, the integration tables (`plugin_instances`, `ingress_events`, `conversation_mappings`, `integration_delivery_failures`), engine tables, SQLite **or** PostgreSQL |
+| Connection | DataSource            | Migrations dir                  | Owns                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------- | --------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **main**   | `data-source-main.ts` | `src/database/migrations-main/` | `api_keys`, `audit_logs`, `browser_sessions`, always SQLite (`./data/main.sqlite` by default)                                                                                                                                                                                                                                                                                      |
+| **data**   | `data-source.ts`      | `src/database/migrations/`      | `sessions`, `webhooks`, `messages`, `message_batches`, `templates`, `status_updates`, `automation_rules`, `pacing_chat_spellings`, `webhook_delivery_failures`, `webhook_outbox_events`, `send_idempotency_keys`, the integration tables (`plugin_instances`, `ingress_events`, `conversation_mappings`, `integration_delivery_failures`), engine tables, SQLite **or** PostgreSQL |
 
 Migrations are hand-authored and idempotent (`IF NOT EXISTS`) so they are safe to adopt on a database originally created by `synchronize`. The two connections differ in how schema is managed:
 
 - **data** — `synchronize` defaults **off**, so this connection is migration-managed by default. On PostgreSQL `migrationsRun` is hardcoded on, and `DATABASE_SYNCHRONIZE=true` is rejected outright at boot validation (it would drop the migration-created `body_ts` tsvector column that `/search` depends on). The PostgreSQL chain runs at boot under a session-level advisory lock, so replicas that start together apply it once (`src/database/pg-boot-migrations.ts`); a PgBouncer in transaction pooling mode runs each transaction on whichever server connection is free, so the lock does not stay with the session that took it: point the data connection at PostgreSQL directly or at a pooler in session mode. On SQLite there is no such rejection and `migrationsRun` is the inverse of `synchronize` — so an opted-in `DATABASE_SYNCHRONIZE=true` switches the data connection to entity-synchronized schema and turns its migration chain **off**. These still run at every boot, in this order: the deduplication of terminal `webhook_delivery_failures` rows (once that table exists), ahead of the schema synchronization; after it, the check of the SQLite full-text index with a rebuild when it no longer matches `messages` (the `RepairSqliteMessageFts` note in [§5.3.8](#538-other-data-connection-tables)); unless `SEARCH_ENABLED=false`, the search provider, which creates `messages_fts` when it is missing, re-indexes it when it holds rows `messages` no longer has, adds the rows it lacks and replaces its three sync triggers; and the conversion of legacy message types (`MessageTypeBackfillService`). With `SEARCH_CONTAINS_ENABLED=true` the provider also builds `messages_trgm` in batches once the HTTP listener is up, creating it when it is missing and emptying and refilling it when its row count or its triggers do not match.
 
-  The data connection sends no session setting in the startup packet, which PgBouncer refuses for `statement_timeout`: the zone, the runtime `statement_timeout` and a custom schema's `search_path` are set by a statement on each new connection, and the boot lock connection turns `statement_timeout` off the same way, so PgBouncer in session mode needs no `ignore_startup_parameters` entry.
+  The data connection sends no session setting in the startup packet, which PgBouncer refuses for `statement_timeout`: the zone and the date style, the runtime `statement_timeout` and a custom schema's `search_path` are set by a statement on each new connection, and the boot lock connection turns `statement_timeout` off the same way, so PgBouncer in session mode needs no `ignore_startup_parameters` entry.
 
 - **main**: migration-managed by default, like data: `migrations-main/` creates and upgrades `api_keys` / `audit_logs` at boot. The chain is idempotent, so a `main.sqlite` an earlier release built with synchronize is adopted in place on the first boot (rows kept, missing columns added, the ledger written). `MAIN_DATABASE_SYNCHRONIZE=true` additionally synchronizes after the chain, for development; it cannot add an entity column that has no migration yet, because the missing-column check below refuses the boot first, so write the migration in `migrations-main/`. Boot logs a warning when it is set under `NODE_ENV=production`. Before any provider reads the file, boot refuses to start (in both modes) when the ledger records a migration this release does not ship (a newer release upgraded the file) or when an entity column is still missing after the chain ran (an older release rebuilt the table, so its values are gone, or the column has no migration yet); the error names the migration or column. For a newer ledger or a rebuilt table, the remedy is restoring `main.sqlite` from the backup taken before the downgrade or upgrade; for a column with no migration yet, it is adding one in `migrations-main/`. For a table rebuilt without `api_keys.allowedChats` and no backup, stop the instance, delete that migration's ledger row from the file the error names (the `MAIN_DATABASE_NAME` path, `data/main.sqlite` by default) and start it. On a source install that is `sqlite3 data/main.sqlite "DELETE FROM migrations WHERE name = 'AddApiKeyAllowedChats1786600000000'"`. On the compose deployment the file lives in the `openwa-data` volume, not on the host, and a stopped container cannot be exec'd into, so run the CLI in a one-off container of the service: `docker compose stop openwa-api && docker compose run --rm --no-deps openwa-api sqlite3 /app/data/main.sqlite "DELETE FROM migrations WHERE name = 'AddApiKeyAllowedChats1786600000000'"` (with `MAIN_DATABASE_NAME` set, use that path under `/app`). On the Helm chart, scale the StatefulSet to 0 and start the `openwa-restore` helper pod on the release's data PVC as [11 - Runbook: Restore from Backup](./11-operational-runbooks.md#runbook-restore-from-backup) does, run `kubectl exec openwa-restore -- sqlite3 /app/data/main.sqlite "DELETE FROM migrations WHERE name = 'AddApiKeyAllowedChats1786600000000'"`, then delete the pod and scale back to 1. Then the chain re-creates `api_keys.allowedChats` empty, which means every chat, so re-apply each key's `allowedChats` before exposing the API. A file whose ledger does not record the lost column's migration (0.23.6 and 0.23.7 wrote the ledger only with `MAIN_DATABASE_SYNCHRONIZE=false`) is not detected: the column comes back empty, which means every chat, so each key's `allowedChats` must be re-applied. Never delete or rename a `migrations-main/` file: its ledger row would read as a newer release's.
 
@@ -973,7 +1012,8 @@ src/database/migrations-main/      # main connection (auth + audit, SQLite)
 ├── 1779900000000-CreateAuthAuditTables.ts   # creates api_keys + audit_logs
 ├── 1786600000000-AddApiKeyAllowedChats.ts   # adds api_keys.allowedChats
 ├── 1786610000000-DropSynchronizeIndexDuplicates.ts  # drops synchronize-named duplicate indexes
-└── 1792000000000-CreateBrowserSessions.ts   # creates browser_sessions (HttpOnly dashboard cookie store)
+├── 1792000000000-CreateBrowserSessions.ts   # creates browser_sessions (HttpOnly dashboard cookie store)
+└── 1794000000000-AddApiKeyDeniedPermissions.ts  # adds api_keys.deniedPermissions (capability blocklist)
 
 src/database/migrations/           # data connection (pluggable)
 ├── 1770108659848-AddMessageStatus.ts
@@ -1026,7 +1066,13 @@ src/database/migrations/           # data connection (pluggable)
 ├── 1791600000000-RepairSqliteMessageFts.ts   # rebuilds the SQLite full-text index when it no longer matches messages
 ├── 1791700000000-AddChatStateDeletedAt.ts   # chat_states.deletedAt (when WhatsApp deleted the chat)
 ├── 1791800000000-AddStatusMediaPathIndex.ts   # partial index on status_updates.mediaPath (orphan sweep)
-└── 1791900000000-AddHighVolumeQueryIndexes.ts   # composite and retention indexes across messages, webhook_delivery_failures, message_batches, and integration_delivery_failures
+├── 1791900000000-AddHighVolumeQueryIndexes.ts   # composite and retention indexes across messages, webhook_delivery_failures, message_batches, and integration_delivery_failures
+├── 1792000000000-AddMessageEngineRef.ts   # messages.engineRef, the engine's chat of a message a hook filed under another
+├── 1792100000000-AddWebhookOutboxEngineRef.ts   # webhook_outbox_events.engineRef, the same for the message a delivery carries
+├── 1792200000000-AddMessageEchoOf.ts   # messages.echoOf, the echo row an API send's row is still to be merged onto
+├── 1792300000000-AddIntegrationDeliveryFailureClaimedAt.ts   # integration_delivery_failures.claimedAt, when a redrive took the row for its dispatch
+├── 1792400000000-AddPacingChatSpellings.ts   # pacing_chat_spellings, the chat ids send pacing reads as one contact
+└── 1792500000000-AddChatStateDeletionFloor.ts   # chat_states.deletionFloor (the date of a deletion a message has since re-created the chat of)
 ```
 
 > [!NOTE]
@@ -1061,7 +1107,7 @@ export class AddMessagesWaMessageIdUnique1781300000000 implements MigrationInter
 
 ### Retention Policies
 
-Seven tables have an automated _time-based_ retention job, across six services: **`audit_logs`**, **`status_updates`**, **`webhook_delivery_failures`**, **`webhook_outbox_events`** (settled rows only), **`ingress_events`**, **`integration_delivery_failures`** and **`send_idempotency_keys`**. Separately, **`baileys_stored_messages`** is capped per session rather than by age: each write keeps the newest `BAILEYS_MESSAGE_STORE_LIMIT` rows (default 5000) for that session and deletes the rest. Everything else is kept indefinitely (api keys, sessions, webhooks, pending and processing batches, templates, conversation mappings, plugin instances, lid mappings, chat states, automation rules) and is removed only by user action (e.g. deleting a session) or operational backup/restore. An unlink of a Baileys session's account, through `POST /api/sessions/:sessionId/logout` or initiated by WhatsApp, also deletes that session's `baileys_stored_messages` and `chat_states` rows (see that route in [06 - API Specification](./06-api-specification.md)). Two more, `messages` and finished `message_batches`, have an opt-in time-based job (`MESSAGE_RETENTION_DAYS`, off by default); until it is set they are kept indefinitely too.
+Seven tables have an automated _time-based_ retention job, across six services: **`audit_logs`**, **`status_updates`**, **`webhook_delivery_failures`**, **`webhook_outbox_events`** (settled rows only), **`ingress_events`**, **`integration_delivery_failures`** and **`send_idempotency_keys`**. Separately, **`baileys_stored_messages`** is capped per session rather than by age: each write keeps the newest `BAILEYS_MESSAGE_STORE_LIMIT` rows (default 5000) for that session and deletes the rest. Everything else is kept indefinitely (api keys, sessions, webhooks, pending and processing batches, templates, plugin instances, chat states, automation rules, send-pacing chat spellings) and is removed only by user action (e.g. deleting a session) or operational backup/restore. Conversation mappings and lid mappings are kept indefinitely as well, and deleting a session leaves them in place on purpose: a re-paired session is rebound to its provider conversations, and lid mappings are a global cache (see [`DELETE /api/sessions/:sessionId`](./06-api-specification.md#delete-apisessionssessionid)). An unlink of a Baileys session's account, through `POST /api/sessions/:sessionId/logout` or initiated by WhatsApp, also deletes that session's `baileys_stored_messages` and `chat_states` rows (see that route in [06 - API Specification](./06-api-specification.md)). Two more, `messages` and finished `message_batches`, have an opt-in time-based job (`MESSAGE_RETENTION_DAYS`, off by default); until it is set they are kept indefinitely too.
 
 | Data Type                     | Default Retention | Configurable                                                    |
 | ----------------------------- | ----------------- | --------------------------------------------------------------- |
@@ -1108,12 +1154,12 @@ async cleanup(olderThanDays = 30): Promise<number> {
 The other interval-based prunes are the same shape: one prune at startup, then a 24-hour `setInterval`, `unref`'d, never a `@Cron`:
 
 - **`webhook_delivery_failures`**: `WebhookService.onModuleInit()` (`src/modules/webhook/webhook.service.ts`), window `WEBHOOK_FAILURE_RETENTION_DAYS` (default 90; ≤ 0 disables the prune and logs that it is off). The replay `payload` has its own, shorter window: `WEBHOOK_FAILURE_PAYLOAD_RETENTION_HOURS` (default 0, store none) clears expired payloads at startup and hourly; at 0 one startup pass clears any payload an earlier setting left.
-- **`webhook_outbox_events`**: `WebhookOutboxService.onModuleInit()` (`src/modules/webhook/webhook-outbox.service.ts`), window `WEBHOOK_OUTBOX_RETENTION_DAYS` (default 7). Only settled rows are deleted; `pending` and `queued` rows can still be replayed and are never pruned on age. A non-positive value does **not** disable the prune: a settled row carries no payload, so the service warns and falls back to 7 days.
+- **`webhook_outbox_events`**: `WebhookOutboxService.onModuleInit()` (`src/modules/webhook/webhook-outbox.service.ts`), window `WEBHOOK_OUTBOX_RETENTION_DAYS` (default 7). Only settled rows are deleted; `pending` and `queued` rows can still be replayed and are never pruned on age, and a settled row with an `engineRef` stays while a `webhook_delivery_failures` row of its delivery keeps a payload. A non-positive value does **not** disable the prune: a settled row carries no payload, so the service warns and falls back to 7 days. A pass deletes at most 100,000 rows; one that hits that limit logs a warning and is followed by another a minute later until the backlog is cleared.
 - **`ingress_events`** and **`integration_delivery_failures`** — `IntegrationRetentionService` (`src/modules/integration/integration-retention.service.ts`) prunes both in one timer on two independent windows. `INGRESS_DEDUP_RETENTION_DAYS` (default 7) bounds the dedup rows; a non-positive value does **not** disable it — an unpruned dedup table grows without bound for no functional gain, so the service warns and falls back to the 7-day default. `INGRESS_RETENTION_DAYS` (default 90) bounds the DLQ rows, where long retention can be a deliberate operator choice, so ≤ 0 disables that prune (and only that prune). An aged `pending` event that still carries its payload is first given a dead-letter row and a `failed` mark, and a later run prunes it; it is kept if that write fails. One whose instance or session was deleted, or whose queue job still owns the delivery, is settled and pruned without a dead-letter row.
 - **`messages`** and finished **`message_batches`**: `MessageRetentionService` (`src/modules/message/message-retention.service.ts`), window `MESSAGE_RETENTION_DAYS` (default 0, which keeps everything; boot rejects a value above 36500). Messages are deleted by `createdAt` in batches of 500 ids, at most 200 batches per run, so a run deletes at most 100,000 messages, and finished batches the same way; a run that hits either limit logs a warning and is followed by another a minute later until the backlog is cleared. Pending and processing batches are never pruned. Once enabled, send pacing treats a contact silent for longer than the window as a new (cold) contact again, stats totals and search results shrink, archived media files are reclaimed by the chat-media orphan sweep, and a history sync does not write back messages older than the window. Search plugins get no `message:deleted` for pruned rows, so an external index keeps its copies.
 - **`send_idempotency_keys`**: `SendIdempotencyService` (`src/modules/message/idempotency/send-idempotency.service.ts`) deletes rows past `expiresAt` (24 hours after the claim) on an hourly `setInterval`, with no startup run: a claim that collides with an expired row deletes it and claims the key itself, so a late prune never blocks a send.
 
-Every prune above, the audit-log cleanup included, removes its backlog in statements of 500 ids (`pruneInBatches`, `src/common/utils/batched-prune.ts`) and not in one. SQLite runs a statement on the event loop, so one `DELETE` over a backlog (a start after a long stop, a shorter window, receivers that were down for days) held the whole process for as long as it ran, and on PostgreSQL one that outlasts `statement_timeout` is cancelled and never shrinks the backlog. On SQLite the prune pauses 5 ms between statements, so requests are answered during it; on PostgreSQL one read of up to 10,000 ids feeds twenty statements. A service that is shutting down ends its prune at the next statement, and the rows it did not reach wait for the next run.
+Every prune above, the audit-log cleanup included, removes its backlog in statements of 500 ids (`pruneInBatches`, `src/common/utils/batched-prune.ts`) and not in one. SQLite runs a statement on the event loop, so one `DELETE` over a backlog (a start after a long stop, a shorter window, receivers that were down for days) held the whole process for as long as it ran, and on PostgreSQL one that outlasts `statement_timeout` is cancelled and never shrinks the backlog. On SQLite a statement also stops at 4 MiB of stored payload, a larger row going alone, since it reads every page of the rows it frees; the audit log and `send_idempotency_keys` hold no payload. On SQLite the prune pauses 5 ms between statements, so requests are answered during it; on PostgreSQL one read of up to 10,000 ids feeds twenty statements. A service that is shutting down ends its prune at the next statement, and the rows it did not reach wait for the next run.
 
 ### Status-Update TTL Sweep
 

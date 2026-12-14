@@ -10,6 +10,7 @@ import { MAX_TIMER_MS } from '../../config/configuration';
 import { resolveSessionScope } from '../../common/security/session-scope';
 import { createLogger } from '../../common/services/logger.service';
 import { WILDCARD_EXCLUDED_EVENTS } from '../../common/utils/wildcard-events';
+import { warmQuery } from '../../database/off-thread-reads';
 
 /** Rows replayed per call when the caller names no limit, and the most one call will take. */
 export const DEFAULT_WEBHOOK_REDRIVE_LIMIT = 100;
@@ -54,6 +55,16 @@ export interface WebhookRedriveResult {
   /** Rows the redrive would still take after this call: replayable, in scope, with an active subscribed webhook. */
   remaining: number;
 }
+
+/** The counts of a redrive that has replayed nothing yet. */
+export const emptyWebhookRedriveResult = (): WebhookRedriveResult => ({
+  redriven: 0,
+  delivered: 0,
+  enqueued: 0,
+  failed: 0,
+  skipped: 0,
+  remaining: 0,
+});
 
 /**
  * Operator redrive of lost outbound webhook deliveries: the outbound twin of the integration
@@ -119,8 +130,13 @@ export class WebhookRedriveService implements OnModuleDestroy {
     }
   }
 
-  redrive(request: WebhookRedriveRequest, allowedSessions?: string[] | null): Promise<WebhookRedriveResult> {
-    const run = this.running.then(() => this.redriveBatch(request, allowedSessions));
+  /** `result` is counted into as the replays go, for a caller to tell what went out when a later read fails. */
+  redrive(
+    request: WebhookRedriveRequest,
+    allowedSessions?: string[] | null,
+    result: WebhookRedriveResult = emptyWebhookRedriveResult(),
+  ): Promise<WebhookRedriveResult> {
+    const run = this.running.then(() => this.redriveBatch(request, allowedSessions, result));
     // The chain must survive a failed batch, or every later call would inherit its rejection.
     this.running = run.catch(() => undefined);
     return run;
@@ -128,16 +144,9 @@ export class WebhookRedriveService implements OnModuleDestroy {
 
   private async redriveBatch(
     request: WebhookRedriveRequest,
-    allowedSessions?: string[] | null,
+    allowedSessions: string[] | null | undefined,
+    result: WebhookRedriveResult,
   ): Promise<WebhookRedriveResult> {
-    const result: WebhookRedriveResult = {
-      redriven: 0,
-      delivered: 0,
-      enqueued: 0,
-      failed: 0,
-      skipped: 0,
-      remaining: 0,
-    };
     // The calling key's allowedSessions is authoritative; the body's sessionId may only narrow it.
     const sessionScope = resolveSessionScope(allowedSessions, request.sessionId);
     if (sessionScope !== null && sessionScope.length === 0) return result;
@@ -226,6 +235,7 @@ export class WebhookRedriveService implements OnModuleDestroy {
     }
     try {
       const payload = await this.readPayload(row.id);
+      if (payload === undefined) return;
       if (payload === null) {
         // The row was removed, or lost its copy, between the batch and this replay.
         result.skipped++;
@@ -233,6 +243,7 @@ export class WebhookRedriveService implements OnModuleDestroy {
       }
       const outcome = await this.delivery.redeliver(webhook, row.sessionId, row.event, row.idempotencyKey, payload, {
         singleAttempt: true,
+        fromKeptCopy: true,
       });
       if (outcome === 'delivered') result.delivered++;
       else if (outcome === 'enqueued') result.enqueued++;
@@ -257,14 +268,20 @@ export class WebhookRedriveService implements OnModuleDestroy {
     }
   }
 
-  /** The stored event data of one row, or null when the row or its copy is gone. `payload` is select: false. */
-  private async readPayload(id: string): Promise<Record<string, unknown> | null> {
-    const row = await this.failureRepository
+  /**
+   * The stored event data of one row, or null when the row or its copy is gone, or undefined once shutdown began while it
+   * was read ahead: the row is then left as one the batch had not reached. `payload` is select: false.
+   */
+  private async readPayload(id: string): Promise<Record<string, unknown> | null | undefined> {
+    const query = this.failureRepository
       .createQueryBuilder('failure')
       .select('failure.id')
       .addSelect('failure.payload')
-      .where('failure.id = :id', { id })
-      .getOne();
+      .where('failure.id = :id', { id });
+    // A kept copy can be hours old and carry media inline: on a reader thread first (see warmQuery).
+    await warmQuery(query);
+    if (this.stop.signal.aborted) return undefined;
+    const row = await query.getOne();
     return row?.payload ?? null;
   }
 

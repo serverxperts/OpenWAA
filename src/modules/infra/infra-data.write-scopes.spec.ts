@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryRunner } from 'typeorm';
 import { InfraDataService } from './infra-data.service';
+import { readExport } from '../../../test/helpers/read-export';
 import type { MigrationTables } from './migration-tables.types';
 import { Session, SessionStatus } from '../session/entities/session.entity';
 import { Webhook } from '../webhook/entities/webhook.entity';
@@ -19,6 +20,7 @@ import { IntegrationDeliveryFailure } from '../integration/entities/integration-
 import { StatusUpdate } from '../status-store/entities/status-update.entity';
 import { SendIdempotencyKey } from '../message/entities/send-idempotency-key.entity';
 import { AutomationRule } from '../automation/entities/automation-rule.entity';
+import { PacingChatSpelling } from '../message/entities/pacing-chat-spelling.entity';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import type { IWhatsAppEngine } from '../../engine/interfaces/whatsapp-engine.interface';
 import { HookManager } from '../../core/hooks';
@@ -149,6 +151,7 @@ describe('import-data and the writes of the sessions it removes', () => {
         IntegrationDeliveryFailure,
         StatusUpdate,
         AutomationRule,
+        PacingChatSpelling,
         SendIdempotencyKey,
       ],
       synchronize: true,
@@ -180,7 +183,7 @@ describe('import-data and the writes of the sessions it removes', () => {
       hooks,
       pacing,
     );
-    const dump = await newService().exportData();
+    const dump = await readExport(newService().exportData());
     onlyS2 = { ...dump.tables, sessions: dump.tables.sessions?.filter(row => row.id === 's2') };
   });
 
@@ -264,7 +267,7 @@ describe('import-data and the writes of the sessions it removes', () => {
       progress: { total: 1, sent: 0, failed: 0, pending: 1, cancelled: 0 },
       results: [],
     });
-    const dump = await newService().exportData();
+    const dump = await readExport(newService().exportData());
 
     await expect(
       importNow({ stopOrphans: true }, { ...dump.tables, sessions: dump.tables.sessions?.filter(r => r.id === 's2') }),

@@ -404,6 +404,33 @@ export interface PluginMappingsCapability {
 `ctx.mappings.get` and `ctx.mappings.getByProvider` return the handover the plugin instance holds for
 the chat across its `@lid` and phone rows in the session: `human` outranks `closed`, which outranks
 `bot`. `providerConversationId`, `sessionId` and `chatId` are those of the row that was asked for.
+Uninstalling the plugin deletes its rows, as it deletes its `ctx.storage`, so a reinstall starts with no links.
+A takeover held by a plugin not installed on the gateway running the session, as one a version before 0.25.0 left at
+an uninstall, keeps no other plugin from the chat; one held by a plugin installed but not running still does. The rows
+an uninstall before 0.36.0 left count again once that plugin is installed again; install and uninstall it to delete
+them.
+
+Key a row by the instance that handles the chat, or by the session id in an adapter that serves each
+session with one instance, as chatwoot-adapter does. Deleting an instance hands back the takeovers filed
+under its id. In the session named like the instance it does so only when the instance was enabled and served
+that session, by its scope or as an all-sessions instance with no instance scoped to that session; a row there
+it did not serve goes back the next time the plugin leaves that session with no instance of it, a disabled one
+included, still scoped to that session or to all sessions.
+
+A key restricted to sessions hands back only the takeovers in its own sessions; one in another session goes
+back as a row the instance did not serve does. In a plugin that keys its rows by session, a takeover the delete
+kept in the session named like the instance is held for the instance that serves that session now: leave it. In
+a plugin that keys its rows by instance, a kept takeover is the deleted instance's, and until it goes back the
+chat stays taken over, with every other plugin silent in it. To hand such takeovers back at once, pick a session
+no instance of the plugin is scoped to, with no per-session config, and not on the plugin's list of sessions when
+it runs on a list rather than on all sessions. With an admin key restricted to that session and to the sessions
+that hold the takeovers, create an instance with the same id again, without config and scoped to the session you
+picked, then delete it with the same key. The delete hands back the instance's takeovers in the key's sessions
+and leaves the plugin's sessions and config as they were; when the plugin runs on a list of sessions, the
+takeovers it holds in the session you picked go back too, other instances' included. An instance whose id names
+a session hands back its takeovers there only when it is scoped to that session. A key that is not restricted to
+sessions is no substitute: its create and delete can take the plugin off sessions it runs on, clear a session's
+config and hand back the takeovers of other instances.
 
 `ctx.net.fetch` returns a serializable response (`{ ok, status, statusText, headers, body }`, body as
 a string) — no streaming and no live `Response` object, because it must cross the worker boundary via
@@ -464,7 +491,26 @@ the operator's own history. For the same reason the gateway only keeps a returne
 events while it is still a message (an object with a string `id` and `chatId`): `data: null`, a
 primitive or `{}` is logged and skipped, and the chain carries on with the last message it held, so an
 earlier handler's rewrite (a redaction) still applies. `webhook:before` treats a result without a
-plain-object `payload` the same way.
+plain-object `payload` the same way. A returned message that leaves out `from`, `to`, `fromMe`,
+`timestamp`, `type`, `author`, `isGroup`, `kind`, `isLidSender` or `ephemeralDuration`, or returns it as
+`null` or in another type than the gateway reports it in (an object for `from`, a string for `fromMe`),
+keeps the gateway's value for it, so a redaction may return only `id`, `chatId` and the new `body`. When
+it names another `chatId` as well, the `isGroup` and `kind` it leaves out are those of that chat instead.
+A value of the right type stays as returned, an empty string, `false` and `0` included (the way to blank
+one of these fields), and content it leaves out, such as `media`, stays out. A handler that changes the
+message it was handed instead of returning one is held to the same rule, `id` and `chatId` included.
+Damaging that message (removing its `id`, say) does not bring back what an earlier handler removed: the
+gateway goes on with the message as the chain left it, never with the one that arrived.
+
+A message a handler filed under another `chatId`, `fromMe` or `author` keeps taking the changes made to it
+where it lives: a revoke, edit, reaction or receipt that names the chat, side and author the engine
+reported reaches its row, and one that names the chat the handler chose never does, so a handler cannot
+widen who may change a message. A delete or edit through the API is judged by the chat the engine reports
+it found the message in: to change a message filed under another contact's chat, name the chat the
+engine reported (the one `message:received` or `message:sent` was handed), since the engine looks the
+message up there. A row a handler moved before the gateway kept the engine's chat is judged by the chat
+it is filed under; a whatsapp-web.js one whose id and `from` or `to` name the engine's chat takes
+changes naming that chat too (see [14 - Migration Guide](./14-migration-guide.md#known-upgrade-hazards)).
 
 On a **pre-action** event it is a veto, because the action has not been taken yet: `false` on
 `message:sending` blocks the send (the caller gets a `400`), and on `webhook:before` it cancels that one
@@ -475,7 +521,17 @@ and fires `message:failed` for an item that fails for any reason other than a pl
 refusal. Both carry the item's content with its recipient `chatId` added as `input`, so a handler that
 reads `input.chatId` on a single send reads it here too. A handler may rewrite the content, but a
 rewritten `chatId` is ignored: the item always goes to its own recipient. On a single send the rewritten
-`input` is what gets sent, `chatId` included.
+`input` is what gets sent, but not where it goes: the gate puts back the caller's `chatId`, `toChatId`,
+`fromChatId`, `quotedMessageId` and `messageId` (and a status post's `options.recipients`), and drops any of
+them the caller did not send, so a handler can rewrite content but never retarget a send.
+
+An album send (`POST /api/sessions/:sessionId/messages/send-album`) runs `message:sending` once per photo,
+with type `image` and the `input` a single `send-image` has, all of them before anything goes out, so a veto of
+one photo blocks the whole album with `400`. `message:failed` fires once with type `album` and `input`
+`{ chatId, items }` when the engine fails the album before any photo starts (a photo it cannot fetch or read, or
+one over the size cap, or the header), and once with type `image` and that photo's `input` when a photo fails after
+the album header went out. It does not fire for a refusal before the engine is called (pacing, a veto, an invalid
+photo field), or for a photo whose row could not be written.
 
 A product send (`POST /api/sessions/:sessionId/messages/send-product`) runs `message:sending` with type
 `product`, source `CatalogService` and `input` `{ chatId, productId, body }`. A handler may rewrite
@@ -655,10 +711,11 @@ process. New enables are refused once teardown starts. A disable that arrives wh
 still being disabled (shutdown overlapping a REST disable, an uninstall or an update unload) joins the
 running teardown, so `onDisable` runs once; an unload that joins this way gets no worker-side `onUnload`.
 `uninstallPlugin` first stores the plugin's registry entry emptied of its config, session activation,
-per-session config and enable decision, then disables + unloads, deletes the plugin's directory and its
-`ctx.storage` data dir, and drops the entry last (built-ins are protected and cannot be uninstalled). A
-`registry.json` that cannot take the first write refuses the uninstall with nothing changed. A package or
-storage folder that cannot be removed fails the uninstall and leaves the emptied entry, so the same call can
+per-session config and enable decision, then disables + unloads, deletes the plugin's conversation mappings,
+its directory and its `ctx.storage` data dir, and drops the entry last (built-ins are protected and cannot be
+uninstalled). A `registry.json` that cannot take the first write refuses the uninstall with nothing changed. A
+mapping delete the database refuses, or a package or storage folder that cannot be removed, fails the uninstall
+and leaves the emptied entry, so the same call can
 be repeated, and a package left behind boots disabled, configured only by what its enabled integration
 instances project onto it at boot (see below); such a failure is still audited, as
 `plugin_uninstalled` with `partial: true` and the error. When only the final delete fails, the answer is a
@@ -669,8 +726,9 @@ plugin is refused, so none lands in the emptied entry: the plugin API answers it
 instance projection records the warn audit row of any binding it could not apply. The unload path
 dispatches `onUnload`: for a sandboxed plugin it runs in the worker between `onDisable` and terminate
 (a plain disable does NOT fire `onUnload`; disable is reversible and its cleanup hook is `onDisable`).
-Uninstall also hands every chat the plugin had taken over back to the bot. The plugin's integration
-instances, with their secrets (stored in plain text, masked on read), and its stored deliveries stay in
+Deleting the conversation mappings hands every chat the plugin had taken over back to the bot, and an
+adapter that keeps its chat links only in `ctx.mappings` links each chat again after a reinstall. The
+plugin's integration instances, with their secrets (stored in plain text, masked on read), and its stored deliveries stay in
 the database, so a reinstall finds its provider webhooks still pointing at live instance ids. They also
 outlive the emptied registry entry: every
 boot that loads the id (after a reinstall, or with a package a part-way uninstall left behind) projects every
@@ -882,11 +940,12 @@ tier automatically. Key properties:
   worker, not the host.
 - A sandboxed hook handler has a **5 s** time budget (`SANDBOX_HOOK_TIMEOUT_MS`, fixed, not a setting); on timeout the host
   resolves `{ continue: true }` (fail-open), so each sandboxed subscriber delays the hook chain by at most
-  5 s per event. The same fail-open value drains in-flight hooks if the worker crashes. The timeout is
+  5 s per event, but for a chat clear's deletions, which wait for room while the plugin's handlers keep
+  returning (docs/30). The same fail-open value drains in-flight hooks if the worker crashes. The timeout is
   logged at most once per event per minute and shows as the last hook error in plugin health.
 - A sandboxed **webhook** handler (`ctx.registerWebhook`) has a **5 s** inline budget (`INGRESS_DISPATCH_TIMEOUT_MS`, fixed, not a setting), which is the budget of every dispatch without the queue, replays included. Queued dispatch gets `SIMULATE_TYPING_MAX_MS` plus 5 s, capped at 25 s (10 s by default). The host
   cannot cancel a handler that overruns it: the delivery is retried while the first run still lands, so a handler must key
-  its side effects on `req.deliveryId` (with a hash of `req.rawBody` on a route that sets `dedupBodyMismatchAsNew`) and hand slow work to a background task (docs/25, section 25.7).
+  its side effects on `req.deliveryId` (with a hash of `req.rawBody` on a route that sets `dedupBodyMismatchAsNew`) and hand slow work to a background task (docs/25, section 25.7). A `ctx` call the handler is still awaiting when the budget runs out rejects with a thrown `Error`, though a send it started may still be delivered, and a call made after that is refused.
 - After a hook, webhook or search dispatch times out, the host pings the worker. A worker whose event
   loop is blocked (a synchronous loop) cannot answer within 5 s, so it is terminated and the plugin is
   set to `ERROR`, as on a crash; a slow async handler answers and is left running.

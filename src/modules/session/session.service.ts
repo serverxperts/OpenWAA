@@ -12,6 +12,19 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { PRUNE_PAUSE_MS_SQLITE, payloadRuns } from '../../common/utils/batched-prune';
+import { warmFind } from '../../database/off-thread-reads';
+import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
+import { RecoveryJournal } from '../../common/utils/recovery-journal';
+import { PluginLoaderService } from '../../core/plugins/plugin-loader.service';
+import { WebhookService } from '../webhook/webhook.service';
+import {
+  KeptChatPurge,
+  chatPurgeKey,
+  journalChatPurge,
+  restoredChatPurge,
+  type ChatPurgeSteps,
+} from './chat-purge-record';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import {
   Repository,
@@ -22,13 +35,16 @@ import {
   LessThanOrEqual,
   DataSource,
   FindManyOptions,
+  FindOneOptions,
   FindOptionsWhere,
   Raw,
 } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { setTimeout } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 import { EngineTransportError } from '../../common/errors/engine-transport.error';
-import { Session, SessionStatus } from './entities/session.entity';
+import { ACTIVE_STATUSES, Session, SessionStatus } from './entities/session.entity';
+import { STOP_MOVES, type SessionRowWrite } from './session-row-park';
 import {
   CreateSessionDto,
   SessionConfigResponseDto,
@@ -52,7 +68,8 @@ import { SessionOwnershipService } from './session-ownership.service';
 import { sessionNotFound } from './session-id.pipe';
 import { paginate, ListOptions, resolveListWindow } from '../../common/utils/paginate';
 import { ListingMemo } from '../../common/utils/listing-memo';
-import { isTransientDbError, isUniqueViolation } from '../../common/utils/db-errors';
+import { isCanceledStatement, isTransientDbError, isUniqueViolation } from '../../common/utils/db-errors';
+import { markAfterEffect } from '../../common/filters/database-unavailable.filter';
 import { awaitNoOpenTransaction } from '../../common/utils/shared-connection';
 import { resolveFeatureFlags } from '../../config/feature-flags';
 import {
@@ -66,7 +83,7 @@ import { ShutdownService } from '../../common/services/shutdown.service';
 import { HookManager } from '../../core/hooks';
 import { LidMappingStoreService } from '../../engine/identity/lid-mapping-store.service';
 import { resolveJidCandidates } from '../../engine/identity/jid-candidates';
-import { chatKind, parseWaId } from '../../engine/identity/wa-id';
+import { chatKind, parseWaId, toNeutralJid } from '../../engine/identity/wa-id';
 import { Message, MessageDirection } from '../message/entities/message.entity';
 import { refuseLostDeleteClaim, ServerShuttingDownException, SessionStoppedException } from './session-engine-controls';
 import { phoneKey } from './message-mutation-guard';
@@ -80,6 +97,24 @@ const SESSION_START_RETRY_DELAY_MS = 2_000;
 
 /** How often a stop writes its record again when the row changed under its writes and no peer holds it. */
 const KEEP_DOWN_PASSES = 5;
+
+/** The chat purges run so far, numbering each one's deletions (HookExecuteOptions.burstId). */
+let chatPurges = 0;
+
+/** A batch of the rows a chat purge removed, as the recovery journal keeps it until each row's deletion is handed over. */
+interface KeptDeletions {
+  /** The session. */
+  s: string;
+  /** The rows, by the four columns the purge reads. */
+  r: Array<Pick<Message, 'id' | 'waMessageId' | 'chatId' | 'sessionId'>>;
+}
+
+/** The batch a journal entry holds, or undefined for one that holds none. */
+function restoredDeletions(value: unknown): KeptDeletions | undefined {
+  const v = value as { s?: unknown; r?: unknown } | null;
+  if (typeof v?.s !== 'string' || !Array.isArray(v.r)) return undefined;
+  return v.r.every(row => typeof (row as { id?: unknown } | null)?.id === 'string') ? (v as KeptDeletions) : undefined;
+}
 
 /** The lifecycle requests that answer a retryable 503 when the database does not answer before they act, with what each does. */
 const LIFECYCLE_DONE = {
@@ -111,8 +146,9 @@ function isTransientLaunchFailure(error: unknown): boolean {
   // regex relying on the 504 texts never containing 'connection') pins that intent.
   if (error instanceof EngineTransportError) return true;
   if (error instanceof HttpException) return false;
-  // TypeORM QueryFailedError and driver errors carry no HttpException shape.
-  return error instanceof Error && isTransientDbError(error);
+  // TypeORM QueryFailedError and driver errors carry no HttpException shape. A statement PostgreSQL canceled on its
+  // timeout already held the start that long: tried again, it would hold it as long once more.
+  return error instanceof Error && isTransientDbError(error) && !isCanceledStatement(error);
 }
 
 /** Pause between sequential auto-start launches so a burst of Chromium boots does not spike the host. */
@@ -156,20 +192,6 @@ interface SessionStops {
   /** The last delete out taking the record back. */
   givingBack?: Promise<void>;
 }
-
-/**
- * Statuses that assert an engine is running somewhere. The boot reset clears them for every row this
- * node may claim; markLapsedDisconnected clears them for a row whose holder never came back, a
- * QR_READY row only while it has no phone. FAILED and CREATED stay out of both: an operator has to
- * see them.
- */
-const ACTIVE_STATUSES = [
-  SessionStatus.READY,
-  SessionStatus.INITIALIZING,
-  SessionStatus.QR_READY,
-  SessionStatus.AUTHENTICATING,
-  SessionStatus.ACTION_REQUIRED,
-];
 
 /**
  * The session-record API: CRUD over the sessions table, aggregate stats, and the thin engine query
@@ -243,9 +265,48 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // source the reconnect scheduler and the takeover sweep consult.
     @Optional()
     private readonly shutdownService?: ShutdownService,
+    // The shared recovery queue, reached through the webhook service as the projector reaches it: a purge the database
+    // refused is kept there and runs once it answers.
+    @Optional()
+    private readonly webhookService?: WebhookService,
+    // The process's one recovery journal (WebhookOutboxModule), where a chat purge keeps the deletions it has not handed
+    // to every plugin yet (see keptDeletions).
+    @Optional()
+    private readonly journal?: RecoveryJournal,
+    // Settles once the boot restore of the plugins is over; what the journal kept of those deletions waits for it.
+    @Optional()
+    private readonly pluginLoader?: PluginLoaderService,
   ) {
     this.engineRegistry.onRetire(id => this.chatListings.drop(id));
+    this.recovery = this.webhookService?.recoveryQueue?.();
+    this.recovery?.register('purge', {
+      encode: record => (record instanceof KeptChatPurge ? journalChatPurge(record) : undefined),
+      decode: (key, value) => {
+        const p = restoredChatPurge(value);
+        return p ? new KeptChatPurge(key, p.sessionId, p.chatId, p.cutoff, p.since, this.purgeSteps) : undefined;
+      },
+    });
+    this.journal?.snapshot('deletion', () => this.keptDeletions.entries());
   }
+
+  private readonly recovery?: RecoveryQueue;
+
+  private readonly purgeSteps: ChatPurgeSteps = {
+    purge: async record => {
+      await this.purgeStoredChatOnce(record.sessionId, record.chatId, new Date(record.cutoff));
+      // Rows refused before the clear may still be kept, to land in a later pass: it runs again after them.
+      return !this.insertsKept(record.sessionId);
+    },
+    released: (record, reason) => {
+      if (!reason) return;
+      this.logger.error('The removal of a cleared chat the database refused could not be kept any longer', undefined, {
+        sessionId: record.sessionId,
+        chatId: record.chatId,
+        reason,
+        action: 'chat_purge_lost',
+      });
+    },
+  };
 
   /**
    * True from the start of the shutdown drain. An engine launched during the drain would be torn
@@ -263,8 +324,12 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * and resetting all of them assumed that somewhere was always here — true of a single process,
    * and wrong beside a live peer, whose sessions would be reported disconnected while they are
    * serving traffic. A row held by another node with an unexpired lease is therefore left alone.
+   *
+   * What the last process kept of these rows, refused by the database before it stopped, lands first:
+   * the reset and auto-start read what it writes.
    */
   async onModuleInit(): Promise<void> {
+    await this.engineLifecycle.rows?.landRestored();
     const claimable = this.ownership?.claimableWhere() ?? [{}];
     const result = await this.sessionRepository.update(
       claimable.map(clause => ({ ...clause, status: In(ACTIVE_STATUSES) })),
@@ -309,6 +374,10 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // Renewal runs regardless of auto-start: a session started through the API later is claimed the
     // same way and must keep its lease alive.
     this.ownership?.startHeartbeat();
+    // What the journal kept of the deletions the last process had not handed over goes out once the boot restore of
+    // the plugins is over, with the hooks of every plugin it brought back registered; one it could not bring back
+    // misses it.
+    void (this.pluginLoader?.whenRestored() ?? Promise.resolve()).then(() => this.handOverKept());
 
     if (!resolveFeatureFlags(this.configService).autoStartSessions) {
       // Off by default for multi-replica safety, and silent otherwise: a restart leaves linked sessions
@@ -465,6 +534,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     this.shuttingDown = true;
     this.watchdog.stop();
     this.ownership?.stopHeartbeat();
+    // No batch of a purge leaves the journal from here on (see handedOver): what it holds waits for the next start.
+    this.journal?.noteKept(this.journal.count('deletion'), "cleared chats' deletions not yet handed to plugins");
     // Reconnect timers + engine teardown belong to the lifecycle owner. Run before waiting on the
     // detached auto-start: a launch it has in flight already registered its engine, so this destroys
     // it and the run unwinds. Waiting first would let a stalled init (an unreachable WhatsApp Web, a
@@ -493,7 +564,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     // after this one (webhook drain, queue worker close, usage flush, plugin onDisable), and the claims
     // lapse with their lease anyway.
     try {
-      await this.ownership?.releaseAll(this.startReservations.keys());
+      // The claims of rows with a write still kept stay too: the next start of this node lands it under them.
+      await this.ownership?.releaseAll([
+        ...this.startReservations.keys(),
+        ...(this.engineLifecycle.rows?.keptSessions() ?? []),
+      ]);
     } catch (error) {
       this.logger.warn('Could not release the session claims at shutdown; they lapse with their lease', {
         action: 'session_claim_release_failed',
@@ -734,6 +809,10 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     let ownsClaim: (() => boolean) | undefined;
     try {
       try {
+        // On PostgreSQL a restore of the database refuses the delete: here before it claims anything, and again in the
+        // transaction that records it, before anything is torn down (see postgres-restore-lock).
+        const beforeClaim = this.askRestore(id, request);
+        if (beforeClaim) await beforeClaim;
         if (this.ownership) {
           await this.assertNotHeldElsewhere(id, request);
           await this.claimForDelete(id, this.ownership, request, captured => {
@@ -766,8 +845,9 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           })
           .catch((error: unknown) => {
             if (request.state !== 'taken') this.withdrawStop(request);
-            // Its row read removed nothing yet, so a database that did not answer it is the retryable 503.
-            throw readFailed ? this.unavailableIfDatabaseDown(error, 'delete', id) : error;
+            // Its row read removed nothing yet, so a database that did not answer it is the retryable 503. What fails
+            // after it does so with the engine torn down, and keeps its answer.
+            throw readFailed ? this.unavailableIfDatabaseDown(error, 'delete', id) : markAfterEffect(error);
           });
       } finally {
         endDelete();
@@ -786,6 +866,18 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     }
     await this.leaveDelete(id, request, ownsClaim);
     this.engineLifecycle.settleStopping(id, request.mark);
+  }
+
+  /**
+   * Refuse a delete while a restore of a PostgreSQL database runs (see refuseDeleteDuringRestore), dropping its stop
+   * mark and request as a failed claim does. Undefined on any other database.
+   */
+  private askRestore(id: string, request: StopRequest): Promise<void> | undefined {
+    return this.engineLifecycle.refuseDeleteDuringRestore(id)?.catch((error: unknown) => {
+      this.dropStopMark(id, request);
+      this.withdrawStop(request);
+      throw this.unavailableIfDatabaseDown(error, 'delete', id);
+    });
   }
 
   /**
@@ -887,7 +979,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     if (stops.givingBack) await stops.givingBack;
     const record = async (sessions: Repository<Session>): Promise<void> => {
       const { affected } = await sessions.update({ id, desiredState: IsNull() }, { desiredState: 'deleting' });
-      if (affected === 1) stops.recorded = true;
+      // A record an earlier delete left, whose refused clear is kept, is this delete's to clear.
+      if (affected === 1 || this.engineLifecycle.rows?.takeClear(id) === true) stops.recorded = true;
       await sessions.update({ id, desiredState: 'stopped' }, { desiredState: 'deleting-stopped' });
     };
     if (!this.ownership) return record(this.sessionRepository);
@@ -897,6 +990,9 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       );
     }
     await this.dataSource.transaction(async manager => {
+      // Shared until the record commits, so a restore of a PostgreSQL database refuses the delete here or finds it.
+      const sharing = this.engineLifecycle.refuseDeleteDuringRestore(id, manager);
+      if (sharing) await sharing;
       const { affected } = await manager
         .createQueryBuilder()
         .update(Session)
@@ -934,6 +1030,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       );
       return true;
     } catch (error) {
+      // Kept and written once the database answers: nothing else takes the record off a session no delete holds.
+      const moves: SessionRowWrite['moves'] = [['deleting-stopped', 'stopped']];
+      if (clear) moves.unshift(['deleting', null]);
+      const rows = this.engineLifecycle.rows;
+      rows?.keep(id, { field: 'desiredState', moves, owners: rows.owners() }, error);
       this.logger.warn(`Could not clear the stop a failed delete recorded for session ${id}`, {
         sessionId: id,
         action: 'session_delete_stop_clear_failed',
@@ -970,7 +1071,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * one.
    */
   private unavailableIfDatabaseDown(error: unknown, verb: LifecycleVerb, id: string): unknown {
-    if (error instanceof HttpException || !isTransientDbError(error)) return error;
+    if (error instanceof HttpException || !(isTransientDbError(error) || isCanceledStatement(error))) return error;
     const done = LIFECYCLE_DONE[verb];
     this.logger.warn(`Could not check session ${id} for the ${verb}; nothing was ${done}`, {
       sessionId: id,
@@ -986,7 +1087,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * applied it, which a repeat of the request settles: the record is idempotent, and a delete reads the row first.
    */
   private unavailableIfRecordFailed(error: unknown, verb: 'stop' | 'delete', id: string): unknown {
-    if (error instanceof HttpException || !isTransientDbError(error)) return error;
+    // A write canceled on the statement timeout, as while a PostgreSQL restore holds its row, recorded nothing either.
+    if (error instanceof HttpException || !(isTransientDbError(error) || isCanceledStatement(error))) return error;
     const done = LIFECYCLE_DONE[verb];
     this.logger.warn(`Could not record the ${verb} of session ${id}; nothing was ${done}`, {
       sessionId: id,
@@ -1076,7 +1178,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
         this.startReservations.delete(id);
         // No start of the session runs now to look at the stop requests that have returned.
         this.dropEndedStops(id);
-        if (this.releaseOwed.delete(id)) await this.releaseUnlessEngineActive(id, undefined, { correctStatus: true });
+        if (this.releaseOwed.delete(id)) await this.releaseUnlessEngineActive(id, { correctStatus: true });
       }
     }
   }
@@ -1100,14 +1202,14 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       // could start the session. Released only when nothing is actually alive locally, and then with
       // the status corrected: an "already starting/started" refusal means this node genuinely runs
       // the engine, and releasing then would invite a peer to open a second connection.
-      await this.releaseUnlessEngineActive(id, undefined, { correctStatus: true });
+      await this.releaseUnlessEngineActive(id, { correctStatus: true });
       throw error;
     }
     await this.keepDownIfStoppedDuringStart(id, explicit, stopRequestsBefore);
     // A start retired by a concurrent stop() resolves normally but leaves no engine, and that stop
     // skipped its release while this start still held the session. Hand the claim back here, or the
     // row keeps naming this node until the lease lapses and a peer adopts the stopped session.
-    await this.releaseUnlessEngineActive(id, undefined, { correctStatus: true });
+    await this.releaseUnlessEngineActive(id, { correctStatus: true });
     return session;
   }
 
@@ -1192,12 +1294,31 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
         // Fenced like the boot reset: a FAILED on a row a peer has since adopted is the peer's.
         if (retryError instanceof ServerShuttingDownException) {
           const claimable = this.ownership?.claimableWhere() ?? [{}];
-          await this.sessionRepository
-            .update(
+          const rows = this.engineLifecycle.rows;
+          const handBack: SessionRowWrite = {
+            field: 'status',
+            moves: [[SessionStatus.FAILED, SessionStatus.DISCONNECTED]],
+            owners: rows?.owners(),
+          };
+          const live = rows?.begin(id, 'status');
+          if (live?.wait) await live.wait;
+          const superseded = rows?.kept(id, 'status');
+          try {
+            const { affected } = await this.sessionRepository.update(
               claimable.map(clause => ({ ...clause, id, status: SessionStatus.FAILED })),
               { status: SessionStatus.DISCONNECTED },
-            )
-            .catch(() => undefined);
+            );
+            live?.end();
+            if (affected) rows?.landed(id, 'status', SessionStatus.DISCONNECTED, superseded);
+            // The first attempt's FAILED may be kept, refused, and would land after this, keeping the session down at
+            // the next boot: the hand-back goes with it.
+            else rows?.follow(id, handBack);
+          } catch (error) {
+            // Kept for the next boot, which lands it before its reset.
+            rows?.keep(id, handBack, error);
+          } finally {
+            live?.end();
+          }
         }
         throw retryError;
       }
@@ -1238,8 +1359,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       // not adopted. The foreign-node 409 keeps its claim (it is the peer's), and so does a 404.
       if (error instanceof BadGatewayException) await this.releaseAfterTeardown(id);
       this.discardStopMarkForMissingSession(id, request, error);
-      // Its row read stopped nothing yet, like the holder check before it.
-      throw readFailed ? this.unavailableIfDatabaseDown(error, 'stop', id) : error;
+      // Its row read stopped nothing yet, like the holder check before it; past them the stop has begun.
+      throw readFailed ? this.unavailableIfDatabaseDown(error, 'stop', id) : markAfterEffect(error);
     } finally {
       this.endStop(id, request);
       this.engineLifecycle.settleStopping(id, request.mark);
@@ -1284,8 +1405,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       // Neither did a failure before an engine was found (the row read): only a request means one was.
       if (error instanceof BadRequestException) withdraw();
       if (request && !(error instanceof BadRequestException)) await this.releaseAfterTeardown(id);
-      // Its row read logged nothing out yet.
-      throw readFailed ? this.unavailableIfDatabaseDown(error, 'logout', id) : error;
+      // Its row read logged nothing out yet; past it the logout has begun.
+      throw readFailed ? this.unavailableIfDatabaseDown(error, 'logout', id) : markAfterEffect(error);
     } finally {
       if (request) this.endStop(id, request);
     }
@@ -1321,8 +1442,8 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       // evict the engine: its request stands and it releases.
       if (error instanceof BadRequestException) withdraw();
       if (request && !(error instanceof BadRequestException)) await this.releaseAfterTeardown(id);
-      // Its row read killed nothing yet.
-      throw readFailed ? this.unavailableIfDatabaseDown(error, 'force-kill', id) : error;
+      // Its row read killed nothing yet; past it the kill has begun.
+      throw readFailed ? this.unavailableIfDatabaseDown(error, 'force-kill', id) : markAfterEffect(error);
     } finally {
       if (request) this.endStop(id, request);
     }
@@ -1401,13 +1522,15 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   private async keepDownIfStoppedDuringStart(id: string, explicit: boolean, stopRequestsBefore: number): Promise<void> {
     const stoppedMeanwhile = this.stoppedSince(id, stopRequestsBefore, { taken: true });
     if (!explicit || !stoppedMeanwhile || this.engineLifecycle.isEngineActive(id)) return;
-    await this.keepDown(id).catch((error: unknown) =>
+    await this.keepDown(id).catch((error: unknown) => {
+      const rows = this.engineLifecycle.rows;
+      rows?.keep(id, { field: 'desiredState', moves: STOP_MOVES, owners: rows.owners() }, error);
       this.logger.error(
         'Failed to record a stop that landed during a start',
         error instanceof Error ? error.message : String(error),
         { sessionId: id, action: 'start_keep_down_failed' },
-      ),
-    );
+      );
+    });
   }
 
   private markStopping(id: string, kind: StopRequest['kind']): StopRequest {
@@ -1482,16 +1605,16 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * The claim release for an operator teardown (stop, logout, force-kill). A start() of the same id
    * that is still waiting on its claim owns it, though nothing runs here yet for the engine check to
    * see: releasing would leave the engine it is about to launch on a row no node holds. That start
-   * hands the claim back itself if it yields or fails.
+   * hands the claim back itself if it yields or fails. A delete's captured claim is checked for both where
+   * it is released, which may be once a restore has ended that failed such a start.
    */
   private async releaseAfterTeardown(id: string, ownsClaim?: () => boolean): Promise<void> {
+    if (ownsClaim) {
+      const inUse = (): boolean => this.startReservations.has(id) || this.engineLifecycle.isEngineActive(id);
+      return this.releaseClaimBestEffort(id, ownsClaim, inUse);
+    }
     if (this.startReservations.has(id)) return;
-    await this.releaseUnlessEngineActive(
-      id,
-      ownsClaim
-        ? () => ownsClaim() && !this.startReservations.has(id) && !this.engineLifecycle.isEngineActive(id)
-        : undefined,
-    );
+    await this.releaseUnlessEngineActive(id);
   }
 
   /**
@@ -1500,11 +1623,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * released: nothing runs it here, and a row no node holds is never revisited by the lapsed-claim
    * correction or the takeover sweep, so a READY a vanished node left on it would stand until a boot.
    */
-  private async releaseUnlessEngineActive(
-    id: string,
-    ownsClaim?: () => boolean,
-    { correctStatus = false } = {},
-  ): Promise<void> {
+  private async releaseUnlessEngineActive(id: string, { correctStatus = false } = {}): Promise<void> {
     if (!this.ownership || this.engineLifecycle.isEngineActive(id)) {
       return;
     }
@@ -1515,7 +1634,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       return;
     }
     this.releaseOwed.delete(id);
-    await this.releaseClaimBestEffort(id, ownsClaim);
+    await this.releaseClaimBestEffort(id);
     if (correctStatus) await this.disconnectReleasedRow(id);
   }
 
@@ -1526,18 +1645,30 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * release: the start's own outcome is the answer.
    */
   private async disconnectReleasedRow(id: string): Promise<void> {
+    const rows = this.engineLifecycle.rows;
+    const live = rows?.begin(id, 'status');
+    if (live?.wait) await live.wait;
+    const superseded = rows?.kept(id, 'status');
     try {
       const { affected } = await this.sessionRepository.update(
         { id, nodeId: IsNull(), status: In(ACTIVE_STATUSES) },
         { status: SessionStatus.DISCONNECTED },
       );
-      if (affected) this.engineLifecycle.announceStatus(id, SessionStatus.DISCONNECTED);
+      live?.end();
+      if (affected) {
+        rows?.landed(id, 'status', SessionStatus.DISCONNECTED, superseded);
+        this.engineLifecycle.announceStatus(id, SessionStatus.DISCONNECTED);
+      }
     } catch (error) {
+      const moves = ACTIVE_STATUSES.map((status): [string, string] => [status, SessionStatus.DISCONNECTED]);
+      rows?.keep(id, { field: 'status', moves, owners: [null] }, error);
       this.logger.warn(`Could not mark session ${id} disconnected after its start left no engine`, {
         sessionId: id,
         action: 'session_release_status_failed',
         error: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      live?.end();
     }
   }
 
@@ -1547,10 +1678,23 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
    * replace that outcome (a started session reported as failed, a stopped one as an error, a committed
    * delete as a 500 whose retry answers 404 and writes no audit row).
    */
-  private async releaseClaimBestEffort(id: string, ownsClaim?: () => boolean): Promise<void> {
+  private async releaseClaimBestEffort(id: string, ownsClaim?: () => boolean, inUse?: () => boolean): Promise<void> {
     if (!this.ownership) return;
+    // What is kept of the row lands only under this claim: the claim stays, to lapse with its lease, while it cannot.
+    const rows = this.engineLifecycle.rows;
+    if (rows && !(await rows.landKept(id).catch(() => false))) {
+      this.logger.warn(`Keeping the claim of session ${id}: a write of its row is kept until the database answers`, {
+        sessionId: id,
+        action: 'session_claim_release_failed',
+        error: 'a kept row write could not be written yet',
+      });
+      return;
+    }
     try {
-      if (ownsClaim) await this.ownership.release(id, ownsClaim);
+      // A later try of a release a restore held off lands what is kept again first, as above; while the database refuses
+      // it, the tries come further apart.
+      const settle = (): Promise<boolean> => rows?.landKept(id) ?? Promise.resolve(true);
+      if (ownsClaim) await this.ownership.release(id, ownsClaim, { inUse, settle });
       else await this.ownership.release(id);
     } catch (error) {
       this.logger.warn(`Could not hand back the claim of session ${id}; it lapses with its lease`, {
@@ -1581,6 +1725,16 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       qrCode,
       status: session.status,
     };
+  }
+
+  /** Whether `qrCode` is not yet recorded in the audit log for this session and reader; see SessionEngineLifecycle. */
+  claimQrAudit(id: string, qrCode: string, reader: string): boolean {
+    return this.engineLifecycle.claimQrAudit(id, qrCode, reader);
+  }
+
+  /** Undoes claimQrAudit when its row could not be written; see SessionEngineLifecycle. */
+  releaseQrAudit(id: string, qrCode: string, reader: string): void {
+    this.engineLifecycle.releaseQrAudit(id, qrCode, reader);
   }
 
   /**
@@ -1641,12 +1795,19 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     return this.engines.require(id);
   }
 
-  /** Every group for a session WITHOUT the response window, for callers that filter before paging. */
-  async listGroups(id: string): Promise<{ id: string; name: string; linkedParentJID?: string | null }[]> {
+  /**
+   * Every group for a session WITHOUT the response window, for callers that filter before paging.
+   * `offset` is the window the caller is about to take: a later page reuses the list its walk's
+   * first page read a few seconds ago (see ListingMemo).
+   */
+  async listGroups(
+    id: string,
+    offset?: number,
+  ): Promise<{ id: string; name: string; linkedParentJID?: string | null }[]> {
     await this.findOne(id); // Verify session exists
     const engine = this.requireEngine(id);
 
-    const groups = await engine.getGroups();
+    const groups = await this.engines.groupListings.read(id, offset, () => engine.getGroups());
     return groups.map(g => ({
       id: g.id,
       name: g.name,
@@ -1753,10 +1914,18 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   ): Promise<ReadonlyMap<string, string> | undefined> {
     if (!messageIds?.length || chatKind(chatId) !== 'group') return undefined;
     try {
-      const rows = await this.messageRepository.find({
-        where: { sessionId, chatId, waMessageId: In(messageIds), direction: MessageDirection.INCOMING },
+      const options: FindManyOptions<Message> = {
+        where: {
+          sessionId,
+          chatId: toNeutralJid(chatId),
+          waMessageId: In(messageIds),
+          direction: MessageDirection.INCOMING,
+        },
         select: { waMessageId: true, author: true },
-      });
+      };
+      // The author is stored after the inline media.
+      await warmFind(this.messageRepository, options);
+      const rows = await this.messageRepository.find(options);
       return new Map(rows.flatMap(row => (row.waMessageId && row.author ? [[row.waMessageId, row.author]] : [])));
     } catch (error) {
       this.logger.warn('Could not read who posted the messages a read names; sending the read without them', {
@@ -1819,11 +1988,14 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
           : receivedOnly
             ? [received]
             : [received, sent];
-      const row = await this.messageRepository.findOne({
+      const newest: FindOneOptions<Message> = {
         where,
         order: { timestamp: 'DESC', createdAt: 'DESC' },
         select: { id: true, waMessageId: true, chatId: true, direction: true, author: true, timestamp: true },
-      });
+      };
+      // findOne reads one row; a read ahead without the limit walks every row of the chat.
+      await warmFind(this.messageRepository, { ...newest, take: 1 });
+      const row = await this.messageRepository.findOne(newest);
       if (!row) return null;
       // The lid the engine keys a lid-migrated chat by, read from the persisted mapping: the engine's
       // own cache can lack it (#1901). A phone can map to more than one lid, so the lid the row is
@@ -1918,9 +2090,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     const engine = this.requireEngine(id);
 
     const cutoff = new Date();
-    const ok = await engine
-      .deleteChat(chatId, this.storedLastMessage(id, chatId, engine))
-      .finally(() => this.chatListings.drop(id));
+    const ok = await engine.deleteChat(chatId, this.storedLastMessage(id, chatId, engine)).finally(() => {
+      this.chatListings.drop(id);
+      // whatsapp-web.js builds the group list from the chat list, so a deleted group chat leaves it.
+      this.engines.groupListings.drop(id);
+    });
     if (ok) await this.purgeStoredChat(id, chatId, cutoff);
     return ok;
   }
@@ -1928,47 +2102,223 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   /**
    * Remove the stored rows of a chat the engine just cleared or deleted, under every id form of the
    * same chat (the GET messages filter's rules), and emit `message:deleted` per row so search
-   * providers drop them. The FTS index follows through its delete trigger, archived media through
-   * the orphan sweep. Runs only after the engine succeeded; a failure here is logged, not thrown:
-   * WhatsApp already applied the change, and repeating the call finishes the purge.
+   * providers drop them, one at a time after this returns (see purgeEmissions). The FTS index
+   * follows through its delete trigger, archived media through the orphan sweep. Runs only after
+   * the engine succeeded; a failure here is logged, not thrown: WhatsApp already applied the
+   * change, and repeating the call finishes the purge.
    *
    * Only rows stored before the second `cutoff` (taken before the engine call) falls in go: a busy
    * chat keeps receiving messages while the batches run, and those arrived after the clear and still
    * exist on WhatsApp. The bound stops short of that second because SQLite stores createdAt as whole
    * seconds and compares it as text against a millisecond parameter, so a row stored later in the
-   * same second would match. A pre-clear row from that second stays until a repeat call.
+   * same second would match. A pre-clear row from that second stays until a repeat call. A row the
+   * database refused is stored later with the time it arrived, so the purge is kept while such rows of
+   * the session are, and runs again after them.
    */
   private async purgeStoredChat(sessionId: string, chatId: string, cutoff: Date): Promise<void> {
-    const BATCH = 500;
-    const bound = new Date(Math.floor(cutoff.getTime() / 1000) * 1000 - 1);
     try {
-      const expanded = await resolveJidCandidates(chatId, {
-        resolveLid: lid => this.lidMappingStore.findPhoneForLid(lid),
-        lidsForPhone: phone => this.lidMappingStore.findLidsForPhone(phone),
-      });
-      const chatIds = [...new Set([chatId, ...expanded])];
-      for (;;) {
-        const rows = await this.messageRepository.find({
-          where: { sessionId, chatId: In(chatIds), createdAt: LessThanOrEqual(bound) },
-          select: { id: true, waMessageId: true, chatId: true, sessionId: true },
-          take: BATCH,
+      await this.purgeStoredChatOnce(sessionId, chatId, cutoff);
+      // Rows of the session the database refused are kept to be inserted later, each stamped with when it arrived: the
+      // purge runs again after them (its lane comes after theirs), so those that arrived before the clear go too.
+      if (this.recovery && this.insertsKept(sessionId)) {
+        this.logger.warn('Keeping the removal of a cleared chat until the messages kept from before it are stored', {
+          sessionId,
+          chatId,
+          action: 'chat_purge_kept',
         });
-        if (rows.length === 0) return;
-        await this.messageRepository.delete({ id: In(rows.map(row => row.id)) });
-        for (const message of rows) {
-          void this.hookManager
-            .execute('message:deleted', { sessionId, message }, { sessionId, source: 'SessionService' })
-            .catch(() => undefined);
-        }
-        if (rows.length < BATCH) return;
+        this.keepPurge(sessionId, chatId, cutoff, true);
       }
     } catch (error) {
+      // Kept rather than only logged: bounded by its cutoff, it removes nothing stored since when it runs late.
+      if (this.recovery && isDatabaseUnavailable(error)) {
+        this.logger.warn('Keeping the removal of a cleared chat the database refused, to run it once it answers', {
+          sessionId,
+          chatId,
+          error: error instanceof Error ? error.message : String(error),
+          action: 'chat_purge_kept',
+        });
+        this.keepPurge(sessionId, chatId, cutoff, false);
+        return;
+      }
       this.logger.error(
         'Failed to remove stored messages of a cleared chat',
         error instanceof Error ? error.message : String(error),
         { sessionId, action: 'chat_local_purge_failed' },
       );
     }
+  }
+
+  /**
+   * Keep a chat's purge, in place of one kept before it and up to the later of their cutoffs: clears of a chat that
+   * overlap can end in either order. One that `ran` up to the later cutoff counts that one's tries, canceled or failed,
+   * no longer: they say nothing of the database now. One that ran short of it says nothing of the rows beyond.
+   */
+  private keepPurge(sessionId: string, chatId: string, cutoff: Date, ran: boolean): void {
+    const key = chatPurgeKey(sessionId, chatId);
+    const kept = this.recovery!.get('purge', key);
+    const until = Math.max(cutoff.getTime(), kept instanceof KeptChatPurge ? kept.cutoff : 0);
+    const purge = new KeptChatPurge(key, sessionId, chatId, until, Date.now(), this.purgeSteps);
+    this.recovery!.park(key, purge, ran && until === cutoff.getTime());
+  }
+
+  /** Whether a record of the session kept by the recovery queue still has rows of `messages` to insert. */
+  private insertsKept(sessionId: string): boolean {
+    return (['send', 'receive', 'history'] as const).some(lane =>
+      [...(this.recovery?.records(lane) ?? [])].some(
+        record => record.sessionId === sessionId && record.insertsMessages?.() === true,
+      ),
+    );
+  }
+
+  /**
+   * Per session, the chain that emits `message:deleted` for the rows its chat purges removed, one at a time, each
+   * waiting for room among a sandboxed plugin's waiting deletions (see HookExecuteOptions.waitForRoom): a chat of any
+   * size reaches every plugin that keeps up, at the pace of the slowest of them, and none holds all of its deletions
+   * at once. No request waits for it, and it is removed once drained. What it has not handed over is kept in the
+   * recovery journal (see keptDeletions), so a restart or a crash hands it over once the boot restore of the plugins is
+   * over.
+   */
+  private readonly purgeEmissions = new Map<string, Promise<void>>();
+
+  /**
+   * The batches the chains still hand over, by their key in the recovery journal, which keeps each from its delete until
+   * every row of it is handed over (each plugin's dispatch of it ended: see handedOver), and lists them from here when it
+   * writes the file again. A batch handed over in part when the process stopped is handed over again whole at the next
+   * start, so a plugin can get a row's deletion twice.
+   */
+  private readonly keptDeletions = new Map<string, KeptDeletions>();
+
+  /** One run of a chat purge (see purgeStoredChat); throws when the database fails. */
+  private async purgeStoredChatOnce(sessionId: string, chatId: string, cutoff: Date): Promise<void> {
+    const BATCH = 500;
+    const bound = new Date(Math.floor(cutoff.getTime() / 1000) * 1000 - 1);
+    const expanded = await resolveJidCandidates(chatId, {
+      resolveLid: lid => this.lidMappingStore.findPhoneForLid(lid),
+      lidsForPhone: phone => this.lidMappingStore.findLidsForPhone(phone),
+    });
+    const chatIds = [...new Set([chatId, ...expanded])];
+    const burstId = ++chatPurges;
+    for (;;) {
+      const batch: FindManyOptions<Message> = {
+        where: { sessionId, chatId: In(chatIds), createdAt: LessThanOrEqual(bound) },
+        select: { id: true, waMessageId: true, chatId: true, sessionId: true },
+        take: BATCH,
+      };
+      await warmFind(this.messageRepository, batch);
+      const rows = await this.messageRepository.find(batch);
+      if (rows.length === 0) return;
+      const ids = rows.map(row => row.id);
+      let from = 0;
+      for (const run of await payloadRuns(this.messageRepository, 'metadata', ids)) {
+        await warmFind(this.messageRepository, { where: { id: In(run) } });
+        await this.messageRepository.delete({ id: In(run) });
+        const removed = rows.slice(from, (from += run.length)).map(row => ({
+          id: row.id,
+          waMessageId: row.waMessageId,
+          chatId: row.chatId,
+          sessionId: row.sessionId,
+        }));
+        this.emitPurged(sessionId, removed, burstId, this.keepDeletions(sessionId, removed));
+        // better-sqlite3 resolves each await as a microtask: without a pause the purge holds the process to its end.
+        if (from < rows.length || rows.length === BATCH) await setTimeout(PRUNE_PAUSE_MS_SQLITE);
+      }
+      if (rows.length < BATCH) return;
+    }
+  }
+
+  /** Keep a batch in the journal until its rows are handed over (see keptDeletions); its key, none without a journal. */
+  private keepDeletions(sessionId: string, rows: KeptDeletions['r']): string | undefined {
+    if (!this.journal) return undefined;
+    const key = randomUUID();
+    const batch = { s: sessionId, r: rows };
+    // Listed before the write, so a compaction the write starts keeps it.
+    this.keptDeletions.set(key, batch);
+    this.journal.put('deletion', key, batch);
+    return key;
+  }
+
+  /** Hand the batches the journal kept from the last process to their sessions' chains, in the order they were kept. */
+  private handOverKept(): void {
+    const journal = this.journal;
+    if (!journal) return;
+    // One clear of its own, so no plugin's budget runs from a clear of this process.
+    const burstId = ++chatPurges;
+    for (const [key, value] of journal.take('deletion')) {
+      const batch = restoredDeletions(value);
+      if (!batch) {
+        journal.del('deletion', key);
+        continue;
+      }
+      this.keptDeletions.set(key, batch);
+      this.emitPurged(batch.s, batch.r, burstId, key);
+    }
+  }
+
+  /**
+   * Append the rows a purge removed to the session's chain (see purgeEmissions), each carrying the number of its purge
+   * (HookExecuteOptions.burstId), so each plugin gets its budget anew from the first of them that reaches it, whatever
+   * of an earlier clear waits. The chain moves on once a row joined each plugin's waiting deletions; the batch kept
+   * under `key` leaves the journal only once each plugin's dispatch of each of its rows ended (see handedOver).
+   */
+  private emitPurged(
+    sessionId: string,
+    rows: Array<Pick<Message, 'id' | 'waMessageId' | 'chatId' | 'sessionId'>>,
+    burstId: number,
+    key?: string,
+  ): void {
+    const chain: Promise<void> = (this.purgeEmissions.get(sessionId) ?? Promise.resolve())
+      .then(async () => {
+        // For a kept batch, how many plugin dispatches of its rows have not ended, and whether every row went out: a
+        // count, not the dispatches, so what a plugin answered is not held until the batch's slowest row ends.
+        const batch = key === undefined ? undefined : { pending: 0, queued: false };
+        const settle = (): void => {
+          if (key !== undefined && batch?.queued && batch.pending === 0) this.handedOver(key);
+        };
+        const ended = (): void => {
+          if (batch) batch.pending--;
+          settle();
+        };
+        const tracked =
+          batch === undefined
+            ? {}
+            : {
+                onDispatch: (dispatch: Promise<unknown>) => {
+                  batch.pending++;
+                  void dispatch.then(ended, ended);
+                },
+              };
+        for (const message of rows) {
+          // Stopping, the plugins go away and answer at once: a batch the journal holds waits for the next start.
+          if (key !== undefined && this.stopping && this.journal?.has('deletion', key)) return;
+          await this.hookManager
+            .execute(
+              'message:deleted',
+              { sessionId, message },
+              { sessionId, source: 'SessionService', waitForRoom: true, burstId, ...tracked },
+            )
+            .catch(() => undefined);
+        }
+        if (batch) {
+          batch.queued = true;
+          settle();
+        }
+      })
+      .finally(() => {
+        // A later purge may have appended to it meanwhile; that tail stays until it drains in turn.
+        if (this.purgeEmissions.get(sessionId) === chain) this.purgeEmissions.delete(sessionId);
+      });
+    this.purgeEmissions.set(sessionId, chain);
+  }
+
+  /**
+   * Let a kept batch leave the journal once each plugin's dispatch of each of its rows ended (the worker's result, the
+   * hook budget, or a refusal; an in-process handler, or a plugin a row skipped, ended with its call). Not when the
+   * gateway began stopping first: its teardown ends what the plugins still had waiting without running it.
+   */
+  private handedOver(key: string): void {
+    if (this.stopping) return;
+    this.keptDeletions.delete(key);
+    this.journal?.del('deletion', key);
   }
 
   async sendChatState(id: string, chatId: string, state: ChatState): Promise<void> {
@@ -2101,6 +2451,11 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
   forgetSession(id: string): void {
     this.ownership?.forget(id);
     this.engineLifecycle.forgetSession(id);
+  }
+
+  /** A data import replaced the rows of these sessions: what this process kept for the rows before goes. */
+  forgetRestoredRows(ids: Iterable<string>): void {
+    for (const id of ids) this.engineLifecycle.rows?.restored(id);
   }
 
   /**

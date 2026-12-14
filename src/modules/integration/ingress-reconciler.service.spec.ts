@@ -10,6 +10,7 @@ import { RedriveService } from './redrive.service';
 import { INGRESS_SHUTDOWN_WAIT_MS } from './integration.constants';
 import { IngressJobData } from '../queue/processors/ingress.processor';
 import { ConfigService } from '@nestjs/config';
+import * as offThreadReads from '../../database/off-thread-reads';
 
 const OPTS: IngressReconcilerOptions = { intervalMs: 60_000, graceMs: 60_000, batchSize: 50, maxAttempts: 5 };
 
@@ -123,6 +124,28 @@ describe('IngressReconcilerService.sweep', () => {
     expect((await redrive.redriveInstance('plug', 'inst', 'sess-1')).redriven).toBe(1);
     const [replayed] = enqueuedJobs()[1];
     expect(replayed).toMatchObject({ deliveryId: 'body-specific-key', payload: { providerDeliveryId: 'provider-17' } });
+  });
+
+  // SQLite serves every caller on one connection: a write another request makes while an implicit save
+  // transaction is open becomes part of it, and the rollback of a failed insert would discard it too.
+  it('does not roll back a concurrent write when writing a dead letter fails', async () => {
+    await insertEvent({ dispatchAttempts: 4 });
+    enqueue.mockResolvedValue({ outcome: 'failed', error: 'unavailable' });
+    const instances = ds.getRepository(PluginInstance);
+    let beside = Promise.resolve();
+    ds.subscribers.push({
+      listenTo: () => IntegrationDeliveryFailure,
+      beforeInsert: () => {
+        beside = (async () => {
+          await instances.update('plug:inst', { enabled: false });
+        })();
+        throw new Error('abort dead letter');
+      },
+    });
+
+    expect(await service.sweep(OPTS)).toMatchObject({ scanned: 1, skipped: 1 });
+    await beside;
+    expect((await instances.findOneByOrFail({ id: 'plug:inst' })).enabled).toBe(false);
   });
 
   it('replays a stale pending event with its original deliveryId as jobId, then marks it dispatched', async () => {
@@ -490,6 +513,52 @@ describe('IngressReconcilerService.sweep', () => {
     expect(stats).toMatchObject({ scanned: 1, replayed: 1, failed: 0 });
     expect((await stored(id)).dispatchState).toBe('dispatched');
     expect(await failures.count({ where: { deliveryId: 'd-1', redriven: false } })).toBe(0);
+  });
+
+  // As when shutdown begins while a reader thread reads a row ahead of its read: the row is not read, as one the pass
+  // had not reached yet.
+  describe('when shutdown begins during the read ahead of a row', () => {
+    const shutDownDuringReadAhead = () => {
+      let destroyed: Promise<void> | undefined;
+      const warm = jest.spyOn(offThreadReads, 'warmFind').mockImplementation(() => {
+        destroyed ??= service.onModuleDestroy();
+        return Promise.resolve();
+      });
+      return { warm, destroyed: () => destroyed };
+    };
+
+    it('reads no row of the sweep', async () => {
+      await insertEvent();
+      const read = jest.spyOn(events, 'findOneBy');
+      const { warm, destroyed } = shutDownDuringReadAhead();
+      try {
+        await service.sweep(OPTS);
+        await destroyed();
+        expect(warm).toHaveBeenCalledTimes(1);
+        expect(read).not.toHaveBeenCalled();
+        expect(enqueue).not.toHaveBeenCalled();
+        expect((await stored('ev-1')).dispatchState).toBe('pending');
+      } finally {
+        warm.mockRestore();
+        read.mockRestore();
+      }
+    });
+
+    it('reads no row of the hand-off of aged pending events', async () => {
+      await insertEvent();
+      const read = jest.spyOn(events, 'findOneBy');
+      const { warm, destroyed } = shutDownDuringReadAhead();
+      try {
+        expect(await service.deadLetterAgedPending(new Date())).toBe(0);
+        await destroyed();
+        expect(warm).toHaveBeenCalledTimes(1);
+        expect(read).not.toHaveBeenCalled();
+        expect(await failures.count()).toBe(0);
+      } finally {
+        warm.mockRestore();
+        read.mockRestore();
+      }
+    });
   });
 
   describe('when another writer dead-letters the same event concurrently', () => {

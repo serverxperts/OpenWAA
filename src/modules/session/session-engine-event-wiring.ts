@@ -68,6 +68,15 @@ export interface SessionEngineWiringHost {
    * while this is already false. TRUE when no ownership service is wired (single process).
    */
   ownsSession(id: string): boolean;
+  /**
+   * True for an engine this node retired by a stop, a force-kill, a shutdown, a terminal failure (an engine error, a
+   * reconnect with no attempt left) or a reconnect that replaced it, while it owned the session, as long as no delete,
+   * unlink or claim lost to a peer came since: those leave the account linked, so a store write it hands on once refused
+   * is still the session's, though the stop may have handed the claim back. False without it.
+   */
+  keepsRetired?(id: string, engine: IWhatsAppEngine): boolean;
+  /** An engine of the session cleared its unlinked account's stores: no engine retired before keeps for it any more. */
+  forgetRetired?(id: string): void;
   /** True when SessionOwnershipService is wired so DB-fenced side-effect gating applies. */
   hasOwnership?(): boolean;
   /** Confirms against the database that this node still holds a live claim on `id`. */
@@ -134,8 +143,9 @@ export interface SessionEngineWiringHost {
 /**
  * The engine-callback wiring table extracted from SessionEngineLifecycle.initializeEngine: the
  * callbacks passed to engine.initialize(). Plain class (NOT a NestJS provider — the lifecycle's
- * constructor signature is frozen by specs), built inside the lifecycle's constructor. Stateless:
- * buildCallbacks closes over (id, engine, sessionName) and reaches the lifecycle exclusively
+ * constructor signature is frozen by specs), built inside the lifecycle's constructor. Stateless
+ * but for the time of each session's last chat update: buildCallbacks closes over (id, engine,
+ * sessionName) and reaches the lifecycle exclusively
  * through `host`, so the emitted table is behaviorally identical to the inline original — the
  * per-callback liveness gating (onMessage/onMessageCreate/onMessageAck/onMessageRevoked/
  * onCredentialTeardownStarted are deliberately UNGATED) and every nested call's order preserved.
@@ -145,9 +155,19 @@ export interface SessionEngineWiringHost {
  */
 export class SessionEngineEventWiring {
   private readonly logger: ReturnType<typeof createLogger>;
+  /**
+   * The time (epoch ms) the last chat update of each session was stamped with, so no two share one. Kept here and not
+   * in an engine's closure: a reconnect builds a new engine for the session, whose first update follows the old one's.
+   */
+  private readonly lastChatUpdateAt = new Map<string, number>();
 
   constructor(deps: { logger: ReturnType<typeof createLogger> }) {
     this.logger = deps.logger;
+  }
+
+  /** Drop what this wiring keeps for a session whose row is gone (see SessionEngineControls.forgetSession). */
+  forget(sessionId: string): void {
+    this.lastChatUpdateAt.delete(sessionId);
   }
 
   /**
@@ -201,6 +221,14 @@ export class SessionEngineEventWiring {
      * automatic recovery path until an operator restarts it by hand.
      */
     const owns = (): boolean => (host.ownsSession ? host.ownsSession(id) : true);
+    // Set once this engine cleared its account's stores for an unlink: what it hands on after that is that account's.
+    let accountCleared = false;
+    // A store write the database refused, handed on to land once it answers, or a chat's state reported once its write
+    // landed: kept from the live engine while this node owns the session, and from one this node retired with the
+    // account still linked (see keepsRetired), whose claim a stop may have handed back. Not from one evicted for a
+    // refused rebind, torn down by an unlink or a logout, of a deleted session, or of a claim lost to a peer.
+    const keeps = (): boolean =>
+      !accountCleared && ((host.isLiveEngine(id, engine) && owns()) || host.keepsRetired?.(id, engine) === true);
     const persistStatus = (status: SessionStatus): void => {
       if (!host.ownsSession(id)) {
         this.logger.warn('Skipped an engine status write for a session this node no longer owns', {
@@ -274,8 +302,19 @@ export class SessionEngineEventWiring {
         };
 
         if (host.hasOwnership?.()) {
+          const persistFailed = (err: unknown): void =>
+            this.logger.warn('Failed to persist an engine status', {
+              sessionId: id,
+              status: SessionStatus.QR_READY,
+              error: err instanceof Error ? err.message : String(err),
+            });
           void host
             .updateStatus(id, SessionStatus.QR_READY)
+            // A write that fails says nothing about the owner: it is logged, and the gate below still decides.
+            .catch((err: unknown) => {
+              persistFailed(err);
+              return undefined;
+            })
             .then(updated => {
               if (updated === false || !host.isLiveEngine(id, engine) || !host.ownsSession(id)) {
                 this.logger.warn('Skipped QR notifications after fenced QR status write matched no owned row', {
@@ -286,13 +325,7 @@ export class SessionEngineEventWiring {
               }
               emitQrEffects();
             })
-            .catch(err =>
-              this.logger.warn('Failed to persist an engine status', {
-                sessionId: id,
-                status: SessionStatus.QR_READY,
-                error: err instanceof Error ? err.message : String(err),
-              }),
-            );
+            .catch(persistFailed);
           return;
         }
 
@@ -374,6 +407,31 @@ export class SessionEngineEventWiring {
 
         host.messages.applyMessageEditQueued(id, message);
       },
+      onInboundUnreadable: (kept): void => {
+        if (!keeps()) return;
+        host.messages.keepUnreadInbound(id, kept);
+      },
+      isChangeKept: (targetId): boolean => host.messages.isChangeKept(id, targetId),
+      onStoredCopyRefused: (kept): void => {
+        if (!keeps()) return;
+        host.messages.keepStoredCopy(id, kept);
+      },
+      isStoredCopyKept: (messageId): boolean => host.messages.isStoredCopyKept(id, messageId),
+      reviseStoredCopy: (messageId, revise): void => {
+        if (!keeps()) return;
+        host.messages.reviseStoredCopy(id, messageId, revise);
+      },
+      onStoredAccountCleared: (): void => {
+        accountCleared = true;
+        host.forgetRetired?.(id);
+        host.messages.forgetKeptInbound(id);
+      },
+      // Not guarded either: the clear it keeps is of the session's own stores.
+      onStoredAccountWipeRefused: (kept): void => host.messages.keepStoredWipe(id, kept),
+      onStoredChangeRefused: (kept): void => {
+        if (!keeps()) return;
+        host.messages.keepStoredChange(id, kept);
+      },
       onEventResponse: (event): void => {
         if (!host.isLiveEngine(id, engine) || !owns()) return;
         this.logger.debug(`Event response: ${event.response} to ${event.eventMessageId}`, {
@@ -404,6 +462,24 @@ export class SessionEngineEventWiring {
         const payload = { sessionId: id, ...event };
         host.eventsGateway.emitPollVote(id, payload);
         void host.webhookService.dispatch(id, 'poll.vote', payload);
+      },
+      onChatUpdate: (event): void => {
+        // Baileys reports a change once its write of the chat's state lands, which a retirement can come before, and
+        // never reports an applied change again: one from a retired engine kept for the session is its only report.
+        if (!keeps()) return;
+        this.logger.debug(`Chat update: ${event.chatId} muted=${event.muted} archived=${event.archived}`, {
+          sessionId: id,
+          chatId: event.chatId,
+          action: 'chat_update',
+        });
+        // Each update is a chat's whole state and carries no time of its own, so it is stamped here, before any retry.
+        // A receiver orders two updates by it, so one reported in the millisecond of the last, or after the clock
+        // stepped back, is stamped just after it.
+        const changedAt = Math.max(Date.now(), (this.lastChatUpdateAt.get(id) ?? 0) + 1);
+        this.lastChatUpdateAt.set(id, changedAt);
+        const payload = { sessionId: id, ...event, changedAt };
+        host.eventsGateway.emitChatUpdate(id, payload);
+        void host.webhookService.dispatch(id, 'chat.update', payload);
       },
       onGroupEvent: (event): void => {
         if (!host.isLiveEngine(id, engine) || !owns()) return;
@@ -677,20 +753,25 @@ export class SessionEngineEventWiring {
 
           if (host.ownsSession(id)) {
             if (host.hasOwnership?.()) {
+              const persistFailed = (err: unknown): void =>
+                this.logger.warn('Failed to persist an engine status', {
+                  sessionId: id,
+                  status: SessionStatus.FAILED,
+                  error: err instanceof Error ? err.message : String(err),
+                });
               void host
                 .updateStatus(id, SessionStatus.FAILED)
+                // As on the QR path: a write that fails says nothing about the owner, and the gate below decides.
+                .catch((err: unknown) => {
+                  persistFailed(err);
+                  return undefined;
+                })
                 .then(updated => {
                   if (updated !== false && host.ownsSession(id)) {
                     emitErrorHook();
                   }
                 })
-                .catch(err =>
-                  this.logger.warn('Failed to persist an engine status', {
-                    sessionId: id,
-                    status: SessionStatus.FAILED,
-                    error: err instanceof Error ? err.message : String(err),
-                  }),
-                );
+                .catch(persistFailed);
             } else {
               emitErrorHook();
               persistStatus(SessionStatus.FAILED);

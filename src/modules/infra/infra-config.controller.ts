@@ -14,7 +14,13 @@ import {
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import { InfraConfigResponseDto, InfraConfigSaveResponseDto, InfraRestartResponseDto } from './dto/infra-response.dto';
 import { RestartDto } from './dto/restart.dto';
-import { RequireRole, RequireUnscopedKey } from '../auth/decorators/auth.decorators';
+import {
+  Capability,
+  RequireRole,
+  RequireUnrestrictedKey,
+  RequireUnscopedKey,
+} from '../auth/decorators/auth.decorators';
+import { ApiKeyCapability } from '../auth/api-key-permissions';
 import { ApiKeyRole } from '../auth/entities/api-key.entity';
 import { writeSecretFile } from '../../common/utils/secret-file';
 import { EngineFactory } from '../../engine/engine.factory';
@@ -132,6 +138,7 @@ export class InfraConfigController {
     private readonly auditService?: AuditService,
   ) {}
 
+  @Capability(ApiKeyCapability.INFRA_READ)
   @Get('config')
   @RequireRole(ApiKeyRole.ADMIN)
   @ApiOperation({ summary: 'Read the effective infrastructure configuration for the dashboard form' })
@@ -199,6 +206,9 @@ export class InfraConfigController {
     };
   }
 
+  // These settings decide where messages, queued webhook jobs and media are stored, so no restricted key may change them.
+  @Capability(ApiKeyCapability.INFRA_WRITE)
+  @RequireUnrestrictedKey()
   @Put('config')
   @RequireRole(ApiKeyRole.ADMIN)
   @ApiOperation({ summary: 'Save infrastructure configuration to .env file' })
@@ -530,6 +540,8 @@ export class InfraConfigController {
     };
   }
 
+  @Capability(ApiKeyCapability.INFRA_WRITE)
+  @RequireUnrestrictedKey()
   @Post('restart')
   @HttpCode(HttpStatus.OK)
   @RequireRole(ApiKeyRole.ADMIN)
@@ -561,9 +573,11 @@ export class InfraConfigController {
   private async restartWithProfiles(body?: RestartDto): Promise<RestartResult> {
     // Never start a bundled service whose host the environment pins elsewhere: the pin outranks the saved file, so
     // the next boot dials the pinned host and the container would run with nothing using it.
-    const requestedStart = body?.profiles || [];
+    // A name given twice is one profile, so Docker acts on it once.
+    const requestedStart = [...new Set(body?.profiles || [])];
     const pinnedElsewhere = requestedStart.filter(p => hostPinnedElsewhere(p));
     const profiles = requestedStart.filter(p => !pinnedElsewhere.includes(p));
+    const starting = new Set(profiles);
     if (pinnedElsewhere.length > 0) {
       this.logger.warn('Not starting profiles whose host the environment pins elsewhere', { pinnedElsewhere });
     }
@@ -582,7 +596,7 @@ export class InfraConfigController {
       // A host that still names the container keeps it only while the next boot uses that datastore.
       return datastoreInUse(profile, bootValue) && namesBundledContainer(profile, bootValue(key));
     };
-    const requestedRemoval = body?.profilesToRemove || [];
+    const requestedRemoval = [...new Set(body?.profilesToRemove || [])];
     const keptRunning = requestedRemoval.filter(dialsBundled);
     const profilesToRemove = requestedRemoval.filter(p => !keptRunning.includes(p));
     if (keptRunning.length > 0) {
@@ -610,7 +624,7 @@ export class InfraConfigController {
       // Only ever tear down OpenWA-managed services. An arbitrary profile name (or the empty string)
       // would otherwise reach stopManagedService and, via container-name matching, could stop an unrelated
       // container — so constrain teardown to the managed allowlist and drop anything else.
-      const requested = profilesToRemove.filter(p => !profiles.includes(p));
+      const requested = profilesToRemove.filter(p => !starting.has(p));
       const toRemove = requested.filter(p => MANAGED_DOCKER_PROFILES.includes(p));
       const ignored = requested.filter(p => !MANAGED_DOCKER_PROFILES.includes(p));
       if (ignored.length > 0) {
@@ -674,7 +688,7 @@ export class InfraConfigController {
       try {
         const signalFile = path.resolve(process.cwd(), 'data', '.orchestration-request.json');
         const toStart = profiles.filter(p => MANAGED_DOCKER_PROFILES.includes(p));
-        const toRemove = profilesToRemove.filter(p => !profiles.includes(p) && MANAGED_DOCKER_PROFILES.includes(p));
+        const toRemove = profilesToRemove.filter(p => !starting.has(p) && MANAGED_DOCKER_PROFILES.includes(p));
         const ignored = [...profiles, ...profilesToRemove].filter(p => !MANAGED_DOCKER_PROFILES.includes(p));
         if (ignored.length > 0) {
           this.logger.warn('Ignoring non-managed profiles in the signal-file request', { ignored });

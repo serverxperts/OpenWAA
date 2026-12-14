@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { EntityTarget, EntityManager, In, IsNull, Raw, Repository, DataSource } from 'typeorm';
 import { Session, SessionStatus } from './entities/session.entity';
 import { Message } from '../message/entities/message.entity';
-import { MessageBatch } from '../message/entities/message-batch.entity';
+import { MessageBatch, TERMINAL_BATCH_STATUSES } from '../message/entities/message-batch.entity';
 import { failUnfinishedSessionBatches } from '../message/batch-media.util';
 import { SendIdempotencyKey } from '../message/entities/send-idempotency-key.entity';
 import { Webhook } from '../webhook/entities/webhook.entity';
@@ -22,6 +22,10 @@ import { AutomationRule } from '../automation/entities/automation-rule.entity';
 import { BaileysStoredMessage } from '../../engine';
 import { ChatState } from '../../engine/adapters/baileys-chat-state.entity';
 import { StatusUpdate } from '../status-store/entities/status-update.entity';
+import { PacingChatSpelling } from '../message/entities/pacing-chat-spelling.entity';
+import { awaitRestoreShare, shareRestoreLock } from '../../database/postgres-restore-lock';
+import { payloadRuns } from '../../common/utils/batched-prune';
+import { warmFind } from '../../database/off-thread-reads';
 import { closeSessionWrites } from '../../common/utils/session-write-scope';
 import { awaitNoOpenTransaction } from '../../common/utils/shared-connection';
 import { EngineFactory } from '../../engine/engine.factory';
@@ -36,6 +40,7 @@ import { HookManager } from '../../core/hooks';
 import { SessionLifecycleFences } from './session-lifecycle-fences';
 import { SessionStatusBroadcaster } from './session-status-broadcaster';
 import type { MessageProjector } from './message-projector.service';
+import { STOP_MOVES, type SessionRows } from './session-row-park';
 import { sessionNotFound } from './session-id.pipe';
 // The two pure config resolvers stay exported from the lifecycle module (its export surface is
 // unchanged — session.service re-exports them from there), so this unit imports them back. The
@@ -115,7 +120,7 @@ export async function refuseLostDeleteClaim(manager: EntityManager, id: string, 
 }
 
 /** One table's pass of the batched delete: the repository to delete from and the reader of the next page of ids. */
-type TrafficPass = { rows: Repository<{ id: string }>; next: (take: number) => Promise<string[]> };
+type TrafficPass = { rows: Repository<{ id: string }>; next: (take: number) => Promise<string[]>; payload?: string };
 
 /** A start refused because an operator stopped the session. Same 409 on the wire as any conflict. */
 export class SessionStoppedException extends ConflictException {}
@@ -277,6 +282,11 @@ export interface SessionEngineControlsHost {
   /** Same contract as SessionEngineWiringHost.bindingEpoch. */
   bindingEpoch(id: string): number;
   forgetBindingEpoch?(id: string): void;
+  /**
+   * Note an engine a stop, a force-kill or a shutdown retires, the account staying linked, before it leaves the registry
+   * (see SessionEngineWiringHost.keepsRetired).
+   */
+  retireKeeping?(id: string, engine: IWhatsAppEngine): void;
   /** delete(), once the row is removed: the claim guards nothing from there on (SessionOwnershipService.forget). */
   forgetClaim?(id: string, ownsClaim?: () => boolean): void;
   /**
@@ -291,6 +301,8 @@ export interface SessionEngineControlsHost {
   dataSource(): DataSource;
   fences: SessionLifecycleFences;
   broadcaster: SessionStatusBroadcaster;
+  /** Where a session row write the database refused is kept until it answers. */
+  rows?: SessionRows;
   cancelReconnect(id: string): void;
   initializeEngine(id: string, session: Session): Promise<void>;
   isSessionRetired(id: string): Promise<boolean>;
@@ -373,6 +385,23 @@ export class SessionEngineControls {
     return this.deleting.has(id);
   }
 
+  /**
+   * Refuse (503) a delete of `id` while a restore of a PostgreSQL database holds or awaits its lock (see
+   * postgres-restore-lock), sharing it until the transaction of `manager` ends, or for the one statement without one.
+   * Undefined on any other database (SQLite's restore holds the shared connection).
+   */
+  refuseDeleteDuringRestore(id: string, manager?: EntityManager): Promise<void> | undefined {
+    const dataSource = this.host.dataSource();
+    if (dataSource.options.type !== 'postgres') return undefined;
+    const runner = manager ?? dataSource;
+    return shareRestoreLock((sql, parameters) => runner.query(sql, parameters), dataSource.options).then(shared => {
+      if (shared) return;
+      throw new ServiceUnavailableException(
+        `Session ${id} was not deleted: a restore of the database is running. Retry the delete.`,
+      );
+    });
+  }
+
   /** Count a delete of the session as running until the returned call; see isDeleting. */
   holdDelete(id: string): () => void {
     this.deleting.set(id, (this.deleting.get(id) ?? 0) + 1);
@@ -385,10 +414,12 @@ export class SessionEngineControls {
 
   /** findOne-or-404 with the runtime-state projection, mirroring SessionService.findOne. */
   private async requireSession(id: string): Promise<Session> {
+    const mark = this.host.rows?.mark(id) ?? 0;
     const session = await this.sessionRepository.findOne({ where: { id } });
     if (!session) {
       throw sessionNotFound(id);
     }
+    this.host.rows?.saw(id, session, mark);
     return this.sessionRestrictions.attachTo(this.sessionErrors.attachTo(session));
   }
 
@@ -451,7 +482,8 @@ export class SessionEngineControls {
       // An operator's stop outranks any start but POST /start, so this refuses boot auto-start and
       // the takeover sweep, which pick their rows once and launch them seconds apart, when a stop
       // landed after that read. A delete's record ('deleting') counts as one.
-      if (session.desiredState && !explicit) {
+      // So does a stop the database refused to record, kept until it answers.
+      if ((session.desiredState || this.host.rows?.keptStop(id)) && !explicit) {
         throw new SessionStoppedException(`Session ${id} was stopped`);
       }
 
@@ -540,11 +572,22 @@ export class SessionEngineControls {
       if (this.host.isClosed()) {
         throw closedRefusal();
       }
-      if (!(await this.host.prepareStart(id, desiredState))) {
+      // The clear below is the operator's word over a stop kept before it, not one kept while it runs.
+      const live = this.host.rows?.begin(id, 'desiredState');
+      if (live?.wait) await live.wait;
+      const stopKept = this.host.rows?.kept(id, 'desiredState');
+      let cleared: boolean;
+      try {
+        cleared = await this.host.prepareStart(id, desiredState);
+      } finally {
+        live?.end();
+      }
+      if (!cleared) {
         await this.requireSession(id);
         this.stoppingSessions.add(id);
         throw new SessionStoppedException(`Session ${id} was stopped`);
       }
+      this.host.rows?.landed(id, 'desiredState', null, stopKept);
       // The clear stands, but a shutdown during the write must not let the hook run.
       if (this.host.isClosed()) {
         throw closedRefusal();
@@ -729,14 +772,26 @@ export class SessionEngineControls {
             { id, nodeId },
             { id, nodeId: IsNull() },
           ];
+    const live = this.host.rows?.begin(id, 'status');
+    if (live?.wait) await live.wait;
+    const superseded = this.host.rows?.kept(id, 'status');
     try {
       const { affected } = await this.sessionRepository.update(ours, { status: SessionStatus.DISCONNECTED });
-      if (affected) this.broadcaster.announce(id, SessionStatus.DISCONNECTED);
+      live?.end();
+      if (affected) {
+        this.host.rows?.landed(id, 'status', SessionStatus.DISCONNECTED, superseded);
+        this.broadcaster.announce(id, SessionStatus.DISCONNECTED);
+      }
     } catch (error) {
+      this.host.rows?.keepSet(id, 'status', SessionStatus.DISCONNECTED, error, {
+        owners: this.host.rows?.owners(),
+      });
       this.logger.warn('Failed to persist the disconnected status of a retired launch', {
         sessionId: id,
         error: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      live?.end();
     }
   }
 
@@ -777,6 +832,7 @@ export class SessionEngineControls {
         }
         // Reconciled regardless of the outcome: a wedged engine must not keep holding a concurrency
         // slot or read as "already started" to a later start().
+        this.host.retireKeeping?.(id, engine);
         this.engines.deleteIfLive(id, engine);
         if (!tornDown) {
           // The hard kill failed too, so the engine's process may still be alive. Local state is
@@ -917,9 +973,35 @@ export class SessionEngineControls {
               { id, nodeId },
               { id, nodeId: IsNull() },
             ];
-      const clearPhone = (): Promise<unknown> => this.sessionRepository.update(phoneWhere, { phone: null });
-      await (this.host.writePhone?.(id, clearPhone) ?? clearPhone());
-      await this.host.updateStatus(id, SessionStatus.DISCONNECTED, { allowUnowned: true });
+      // A clear the database refuses is kept and written once it answers, and the logout still fails.
+      const clearPhone = async (): Promise<unknown> => {
+        const live = this.host.rows?.begin(id, 'phone');
+        if (live?.wait) await live.wait;
+        const superseded = this.host.rows?.kept(id, 'phone');
+        try {
+          const result = await this.sessionRepository.update(phoneWhere, { phone: null });
+          live?.end();
+          const landed = (result as { affected?: number } | undefined)?.affected !== 0;
+          if (landed) this.host.rows?.landed(id, 'phone', null, superseded);
+          return result;
+        } catch (error) {
+          this.host.rows?.keepSet(id, 'phone', null, error, { owners: this.host.rows?.owners() });
+          throw error;
+        } finally {
+          live?.end();
+        }
+      };
+      const failed = await (this.host.writePhone?.(id, clearPhone) ?? clearPhone()).then(
+        () => undefined,
+        (error: unknown) => ({ error }),
+      );
+      // Written even when the clear failed, so a status write the database refuses is kept as every other one is; the
+      // clear's error stays the logout's answer.
+      if (!failed) await this.host.updateStatus(id, SessionStatus.DISCONNECTED, { allowUnowned: true });
+      else {
+        await this.host.updateStatus(id, SessionStatus.DISCONNECTED, { allowUnowned: true }).catch(() => undefined);
+        throw failed.error;
+      }
     } finally {
       if (!teardownLaunched) {
         releaseTeardown();
@@ -987,16 +1069,19 @@ export class SessionEngineControls {
     // A force-kill is a stop too: the session stays down across restarts and takeover until an
     // explicit start. Recorded only once there is an engine to kill, and before the teardown, so a
     // POST /start that lands after the eviction clears it and stands. A failed write must not keep a
-    // wedged engine alive, so it is logged and the kill goes on.
+    // wedged engine alive, so it is logged and the kill goes on; one the database refused is kept and
+    // recorded once it answers.
     const write = (): Promise<unknown> =>
       hooks.recordStop ? hooks.recordStop() : this.sessionRepository.update(id, { desiredState: 'stopped' });
-    await write().catch((error: unknown) =>
+    await write().catch((error: unknown) => {
+      const stop = { field: 'desiredState' as const, moves: STOP_MOVES, owners: this.host.rows?.owners() };
+      this.host.rows?.keep(id, stop, error);
       this.logger.error(
         'Failed to record the force-kill as a stop',
         error instanceof Error ? error.message : String(error),
         { sessionId: id, action: 'force_kill_keep_down_failed' },
-      ),
-    );
+      );
+    });
 
     // Announced by the write below rather than from the engine callback, as in stop().
     this.operatorTeardowns.set(id, engine);
@@ -1005,6 +1090,7 @@ export class SessionEngineControls {
       // write so a delayed pre-initialize status update can never settle after the retirement.
       await this.fences.awaitInitialStatus(id, engine);
       const tornDown = await this.fences.teardownEngineSafely(id, engine, e => e.forceDestroy(), 'force-destroy');
+      this.host.retireKeeping?.(id, engine);
       this.engines.deleteIfLive(id, engine);
       if (!tornDown) {
         // As in stop(): local state is settled, but a kill that may have left the process alive is
@@ -1114,12 +1200,12 @@ export class SessionEngineControls {
       );
 
       // DB removal is NOT best-effort: a genuine failure must surface (500) rather than be swallowed.
-      // Delete every child row explicitly, children before the parent: the three tables that grow with traffic
-      // go first, in batches (a failure part-way keeps the session with fewer rows), then the rest and the
-      // parent in one transaction. For
-      // messages/message_batches this is load-bearing: they carry a plain sessionId with no FK, so
+      // Delete every child row explicitly, children before the parent: the rows that grow with traffic (messages,
+      // finished message batches, webhook outbox events, and webhook and integration delivery failures) go first,
+      // in batches (a failure part-way keeps the session with fewer rows), then the rest and the parent in one
+      // transaction. For messages/message_batches this is load-bearing: they carry a plain sessionId with no FK, so
       // nothing else would ever remove them. webhooks/templates/baileys_stored_messages (and
-      // automation_rules) DO declare an ON DELETE CASCADE FK that fires on BOTH engines —
+      // automation_rules and pacing_chat_spellings) DO declare an ON DELETE CASCADE FK that fires on BOTH engines —
       // better-sqlite3 defaults `foreign_keys` ON and TypeORM's driver re-asserts it at connection
       // creation — so their explicit deletes are belt-and-braces rather than required; they stay
       // because depending on a pragma neither this file nor a test pins is a thinner guarantee than
@@ -1145,6 +1231,7 @@ export class SessionEngineControls {
         await manager.delete(Webhook, { sessionId: id });
         await manager.delete(Template, { sessionId: id });
         await manager.delete(AutomationRule, { sessionId: id });
+        await manager.delete(PacingChatSpelling, { sessionId: id });
         await manager.delete(BaileysStoredMessage, { sessionId: id });
         await manager.delete(WebhookOutboxEvent, { sessionId: id });
         await manager.delete(WebhookDeliveryFailure, { sessionId: id });
@@ -1231,6 +1318,9 @@ export class SessionEngineControls {
     // session under the same name gets a fresh UUID + fresh budget). Left only on a committed
     // delete so a failed/409 delete (the session still exists) keeps the budget intact.
     this.stuckAuthRecoveryUsed.delete(id);
+    // A stop leaves its mark until a start or a delete of the id clears it; with the row gone neither will come, and an
+    // import that retires a session stops its engine first. Once the row is gone nothing is left for a mark to guard.
+    this.stoppingSessions.delete(id);
     this.host.forgetBindingEpoch?.(id);
     this.host.projector?.forgetSession?.(id);
   }
@@ -1287,9 +1377,9 @@ export class SessionEngineControls {
           // What is left of the last read is still in the table and comes first in the next, so it is replaced.
           if (ahead.length < take && more) {
             const rows = take * readAhead;
-            ahead = (await repository.find({ select: { id: true }, where: { sessionId }, take: rows })).map(
-              row => row.id,
-            );
+            const options = { select: { id: true }, where: { sessionId }, take: rows };
+            await warmFind(repository, options);
+            ahead = (await repository.find(options)).map(row => row.id);
             more = ahead.length === rows;
           }
           return ahead.splice(0, take);
@@ -1297,27 +1387,54 @@ export class SessionEngineControls {
       };
     };
     const messages = dataSource.getRepository(Message);
+    const batches = dataSource.getRepository(MessageBatch);
+    // Finished batches keep their media inline too. The unfinished ones go with the closing transaction, so a delete
+    // that fails after these passes still finds them to fail.
+    const finishedBatches: TrafficPass = {
+      rows: batches,
+      payload: 'messages',
+      next: async take =>
+        (
+          await batches.find({
+            select: { id: true },
+            where: { sessionId, status: In(TERMINAL_BATCH_STATUSES) },
+            take,
+          })
+        ).map(row => row.id),
+    };
     const passes: TrafficPass[] = [
-      { rows: messages, next: this.stampedMessageIds(sessionId) },
-      { rows: messages, next: this.unstampedMessageIds(sessionId) },
-      head(WebhookOutboxEvent),
-      head(WebhookDeliveryFailure),
+      { rows: messages, next: this.stampedMessageIds(sessionId), payload: 'metadata' },
+      { rows: messages, next: this.unstampedMessageIds(sessionId), payload: 'metadata' },
+      finishedBatches,
+      { ...head(WebhookOutboxEvent), payload: 'payload' },
+      { ...head(WebhookDeliveryFailure), payload: 'payload' },
+      { ...head(IntegrationDeliveryFailure), payload: 'payload' },
     ];
-    for (const { rows, next } of passes) {
+    const pause = () =>
+      new Promise<void>(resolve =>
+        postgres ? setImmediate(resolve) : setTimeout(resolve, SESSION_DELETE_PAUSE_MS_SQLITE),
+      );
+    for (const { rows, next, payload } of passes) {
       for (;;) {
         const started = performance.now();
         const ids = await next(size);
         if (ids.length === 0) break;
-        await this.withDeleteClaim(session, ownsClaim, async manager => {
-          await manager.getRepository(rows.target).delete({ id: In(ids) });
-        });
+        // A batch whose rows keep their media inline goes in statements bounded by their bytes.
+        const runs = payload ? await payloadRuns(rows, payload, ids) : [ids];
+        for (const [index, run] of runs.entries()) {
+          if (index > 0) await pause();
+          if (payload) await warmFind(rows, { where: { id: In(run) } });
+          await this.withDeleteClaim(session, ownsClaim, async manager => {
+            await manager.getRepository(rows.target).delete({ id: In(run) });
+          });
+        }
         if (ids.length < size) break;
         if (!postgres) size = nextSqliteDeleteBatchSize(ids.length, performance.now() - started);
-        await new Promise<void>(resolve =>
-          postgres ? setImmediate(resolve) : setTimeout(resolve, SESSION_DELETE_PAUSE_MS_SQLITE),
-        );
+        await pause();
       }
     }
+    // The unfinished batches go with the closing transaction, which cannot wait for a reader thread (see warmFind).
+    await warmFind(batches, { where: { sessionId } });
   }
 
   /** Lock the owner row with each destructive unit, never across a hook or between batches. */
@@ -1334,6 +1451,10 @@ export class SessionEngineControls {
       );
     }
     await dataSource.transaction(async manager => {
+      // Waits while a restore of a PostgreSQL database holds the lock, which it gives up on finding this delete.
+      if (dataSource.options.type === 'postgres') {
+        await awaitRestoreShare((sql, parameters) => manager.query(sql, parameters), dataSource.options);
+      }
       if (this.host.nodeId !== undefined) {
         const { affected } = await manager
           .createQueryBuilder()
@@ -1422,6 +1543,7 @@ export class SessionEngineControls {
     await Promise.allSettled(
       [...this.engines].map(([sessionId, engine]) => this.fences.destroyEngineSafely(sessionId, engine)),
     );
+    for (const [sessionId, engine] of this.engines) this.host.retireKeeping?.(sessionId, engine);
     this.engines.clear();
   }
 
