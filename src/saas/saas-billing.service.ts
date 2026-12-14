@@ -105,7 +105,7 @@ export class SaasBillingService {
       },
       body: JSON.stringify({
         orderId: orderRef,
-        amountPaise: Number(amountPaise),
+        amount: amountInr,
         currency: 'INR',
         returnUrl: `${appPublicUrl}/portal?order=${encodeURIComponent(orderRef)}`,
         customerName: owner?.name || ws?.name || 'WhatsMsg Customer',
