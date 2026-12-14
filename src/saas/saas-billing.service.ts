@@ -90,7 +90,7 @@ export class SaasBillingService {
     const appPublicUrl = (process.env.APP_PUBLIC_URL || 'https://whatsmsg.in').replace(/\/+$/, '');
 
     if (!merchantId || !merchantKey) {
-      throw new ServiceUnavailableException('YouPI-PG merchant credentials are not configured on this server.');
+      throw new ServiceUnavailableException('Payment gateway credentials are not configured on this server.');
     }
 
     const ws = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
@@ -127,7 +127,7 @@ export class SaasBillingService {
       error?: string;
     };
     if (!resp.ok || (!data.checkoutUrl && !data.id && !data.paymentId)) {
-      throw new ServiceUnavailableException(data.error || 'Failed to create YouPI-PG checkout session.');
+      throw new ServiceUnavailableException(data.error || 'Failed to create payment checkout session.');
     }
 
     const gatewayPaymentId = data.id || data.paymentId || null;
@@ -170,7 +170,7 @@ export class SaasBillingService {
     payload: Record<string, unknown>,
   ): Promise<{ accepted: boolean; activated: boolean; duplicate?: boolean; orderRef?: string }> {
     if (!this.verifyYoupiSignature(rawBody, signatureHeader)) {
-      throw new UnauthorizedException('Invalid YouPI-PG webhook signature.');
+      throw new UnauthorizedException('Invalid payment webhook signature.');
     }
 
     const orderRef = String(payload.orderId || payload.orderRef || '').trim();

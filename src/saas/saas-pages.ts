@@ -440,7 +440,7 @@ export function renderCustomerPortalHtml(nonce: string): string {
         <section class="card">
           <h3 style="margin:0 0 10px;">Subscribe / Renew Plan (UPI)</h3>
           <div class="field"><label for="buyPlanSelect">Select Published Plan</label><select id="buyPlanSelect"></select></div>
-          <button id="btnPayNow" class="btn btn-primary" type="button">Pay via Aradhya Pay UPI</button>
+          <button id="btnPayNow" class="btn btn-primary" type="button">Pay Now</button>
           <div id="payMsg" style="margin-top:10px;font-size:0.86rem;"></div>
         </section>
         <section class="card">
@@ -531,7 +531,7 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const payMsg = document.getElementById('payMsg');
         const slug = document.getElementById('buyPlanSelect').value;
         if (!slug) { payMsg.textContent = 'Please select a published plan.'; return; }
-        payMsg.textContent = 'Creating YouPI-PG checkout...';
+        payMsg.textContent = 'Creating payment checkout...';
         const res = await fetch('/api/saas/billing/checkout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
