@@ -208,7 +208,11 @@ export function renderAdminPlansHtml(nonce: string): string {
       const getKey = function () { return sessionStorage.getItem(KEY) || ''; };
 
       async function api(url, opts) {
-        const headers = Object.assign({ 'Content-Type': 'application/json', 'x-api-key': getKey() }, (opts && opts.headers) || {});
+        const headers = Object.assign(
+          { 'Content-Type': 'application/json', 'X-Requested-With': 'OpenWA-Dashboard' },
+          getKey() ? { 'x-api-key': getKey() } : {},
+          (opts && opts.headers) || {}
+        );
         return fetch(url, Object.assign({}, opts, { headers }));
       }
 
