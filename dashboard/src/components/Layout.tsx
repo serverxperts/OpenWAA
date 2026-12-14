@@ -25,6 +25,7 @@ import {
   PanelRightOpen,
   Languages,
   UserCheck,
+  CreditCard,
 } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { useRole, type UserRole } from '../hooks/useRole';
@@ -324,6 +325,17 @@ export function Layout({ onLogout, userRole }: LayoutProps) {
               </NavLink>
             );
           })}
+          {userRole === 'admin' && !scoped && (
+            <a
+              href="/admin/plans"
+              className="nav-item"
+              onClick={handleNavClick}
+              title="Plans"
+            >
+              <CreditCard size={20} />
+              {!collapsed && <span>Plans</span>}
+            </a>
+          )}
         </nav>
 
         <div className="sidebar-footer">
