@@ -39,9 +39,10 @@ export class SaasBillingService {
   verifyYoupiSignature(rawBody: string, signatureHeader: string | undefined): boolean {
     const secret = process.env.YOUPI_WEBHOOK_SECRET || '';
     if (!secret || !signatureHeader) return false;
-    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-    const a = Buffer.from(signatureHeader.trim().toLowerCase());
-    const b = Buffer.from(expected.toLowerCase());
+    const normalized = signatureHeader.trim().replace(/^sha256=/i, '').toLowerCase();
+    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex').toLowerCase();
+    const a = Buffer.from(normalized);
+    const b = Buffer.from(expected);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
@@ -175,7 +176,7 @@ export class SaasBillingService {
 
     const orderRef = String(payload.orderId || payload.orderRef || '').trim();
     const gatewayPaymentId = String(payload.paymentId || payload.id || '').trim();
-    const status = String(payload.status || '').trim().toUpperCase();
+    const status = String(payload.status || payload.event || '').trim().toUpperCase();
     const currency = String(payload.currency || 'INR').trim().toUpperCase();
     const payloadAmountPaise =
       payload.amountPaise !== undefined
@@ -208,7 +209,15 @@ export class SaasBillingService {
       throw new BadRequestException('Amount mismatch on webhook payload.');
     }
 
-    const ACTIVATION_STATUSES = new Set(['OBSERVED_SUCCESS', 'RECONCILED', 'SUCCESS']);
+    return this.applyGatewayOrderUpdate(order, status, payload);
+  }
+
+  private async applyGatewayOrderUpdate(
+    order: SaasPaymentOrder,
+    status: string,
+    payload: Record<string, unknown>,
+  ): Promise<{ accepted: boolean; activated: boolean; duplicate?: boolean; orderRef?: string }> {
+    const ACTIVATION_STATUSES = new Set(['OBSERVED_SUCCESS', 'RECONCILED', 'SUCCESS', 'SUCCEEDED']);
     order.gatewayStatus = status;
     order.webhookPayloadJson = payload;
     if (payload.bankReferenceNumber || payload.utr) {
@@ -263,6 +272,48 @@ export class SaasBillingService {
     return { accepted: true, activated: true, orderRef: order.orderRef };
   }
 
+  async syncPendingOrdersWithGateway(workspaceId: string): Promise<void> {
+    const youpiUrl = (process.env.YOUPI_BASE_URL || '').replace(/\/+$/, '');
+    const merchantId = process.env.YOUPI_MERCHANT_ID || '';
+    const merchantKey = process.env.YOUPI_MERCHANT_KEY || '';
+    if (!youpiUrl || !merchantId || !merchantKey) return;
+
+    const pendingOrders = await this.orderRepo.find({
+      where: { workspaceId, status: SaasPaymentOrderStatus.PENDING },
+      order: { createdAt: 'DESC' },
+      take: 5,
+    });
+
+    for (const order of pendingOrders) {
+      if (!order.gatewayPaymentId) continue;
+      try {
+        const resp = await fetch(`${youpiUrl}/api/v1/payments/${encodeURIComponent(order.gatewayPaymentId)}`, {
+          headers: {
+            'X-Merchant-Id': merchantId,
+            'X-Merchant-Key': merchantKey,
+          },
+        });
+        if (!resp.ok) continue;
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        const status = String(data.status || data.internalStatus || '').trim().toUpperCase();
+        const currency = String(data.currency || 'INR').trim().toUpperCase();
+        const payloadAmountPaise =
+          data.amountPaise !== undefined
+            ? BigInt(String(data.amountPaise))
+            : data.amount !== undefined
+              ? BigInt(Math.round(Number(data.amount) * 100))
+              : null;
+        if (!status || currency !== order.currency.toUpperCase()) continue;
+        if (payloadAmountPaise !== null && payloadAmountPaise !== BigInt(order.amountPaise)) continue;
+        if (['OBSERVED_SUCCESS', 'RECONCILED', 'SUCCESS', 'SUCCEEDED', 'FAILED', 'EXPIRED'].includes(status)) {
+          await this.applyGatewayOrderUpdate(order, status, data);
+        }
+      } catch {
+        // Non-blocking sync; webhook remains primary activation path
+      }
+    }
+  }
+
   async ensureWorkspaceApiKey(workspaceId: string): Promise<{ created: boolean; keyPrefix?: string; plainKey?: string }> {
     const existing = await this.apiKeyRepo.findOne({
       where: { workspaceId, isActive: true },
@@ -315,6 +366,7 @@ export class SaasBillingService {
   }
 
   async getBillingHistory(workspaceId: string) {
+    await this.syncPendingOrdersWithGateway(workspaceId);
     const orders = await this.orderRepo.find({
       where: { workspaceId },
       order: { createdAt: 'DESC' },

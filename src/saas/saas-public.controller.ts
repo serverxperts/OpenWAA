@@ -107,6 +107,7 @@ export class SaasPublicController {
     if (!payload) {
       throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
     }
+    await this.billing.syncPendingOrdersWithGateway(payload.workspaceId);
     return this.saasAuth.getMe(payload);
   }
 
