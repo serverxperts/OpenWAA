@@ -540,7 +540,8 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const d = await res.json().catch(function () { return {}; });
         if (!res.ok) { payMsg.style.color = '#ef4444'; payMsg.textContent = d.message || 'Checkout creation failed.'; return; }
         payMsg.style.color = '#34d399';
-        payMsg.innerHTML = 'Order created! <a href="' + esc(d.checkoutUrl) + '" target="_blank" style="text-decoration:underline;font-weight:700;">Open UPI Checkout</a>';
+        payMsg.textContent = 'Redirecting to checkout...';
+        window.location.href = d.checkoutUrl;
       });
 
       document.getElementById('btnRotateKey').addEventListener('click', async function () {
