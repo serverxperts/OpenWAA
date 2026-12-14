@@ -57,7 +57,7 @@ export function useDataBackup(): DataBackup {
       const url = URL.createObjectURL(backup);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `openwa-backup-${/^\s*\{\s*"exportedAt"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(head)?.[1] ?? 'data'}.json`;
+      a.download = `whatsmsg-backup-${/^\s*\{\s*"exportedAt"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(head)?.[1] ?? 'data'}.json`;
       a.click();
       scheduleObjectUrlRevoke(url);
 
@@ -83,8 +83,8 @@ export function useDataBackup(): DataBackup {
 
   // POST the replace-all restore and fold the backend's orphan-engine contract into the UI. The route
   // answers 409 for several different reasons and they need opposite handling, so branch on the
-  // machine code, never on the status alone. Only IMPORT_WOULD_ORPHAN_ENGINES is a decision — live
-  // engines exist for sessions the backup would remove — and its preferred retry is stopOrphans=true,
+  // machine code, never on the status alone. Only IMPORT_WOULD_ORPHAN_ENGINES is a decision â€” live
+  // engines exist for sessions the backup would remove â€” and its preferred retry is stopOrphans=true,
   // which stops them inside the request, so that one is offered as a confirm. Every other 409 leaves
   // nothing to decide (another restore in flight, another transaction holding the connection), and
   // retrying one with stopOrphans would run a second destructive replace the operator never asked
@@ -103,7 +103,7 @@ export function useDataBackup(): DataBackup {
       if (!sameKey()) return;
       if (res.imported) {
         // notices carry non-fatal operator messages (orphan teardown details); restartRequired
-        // means a teardown failed and only a restart guarantees cleanup — surface both on success.
+        // means a teardown failed and only a restart guarantees cleanup â€” surface both on success.
         if (res.restartRequired || (res.notices && res.notices.length > 0)) {
           toast.warning(t('infrastructure.migration.importOk'), (res.notices ?? []).join('; ') || undefined);
         } else {
@@ -122,7 +122,7 @@ export function useDataBackup(): DataBackup {
       if (shouldOfferStopOrphansRetry(status, code, stopOrphans) && err instanceof Error) {
         // The confirm doubles as the refusal display: OK retries with stopOrphans=true, Cancel
         // leaves the engines (and the current data) untouched. A 409 on the retry itself (an
-        // engine started mid-import) falls through to the plain error toast — no confirm loop.
+        // engine started mid-import) falls through to the plain error toast â€” no confirm loop.
         // Not put to an operator who has left the page: the refusal is reported and nothing is stopped.
         if (!isCurrent()) {
           toast.error(t('infrastructure.migration.importFailed'), err.message);
@@ -134,7 +134,7 @@ export function useDataBackup(): DataBackup {
         else toast.error(t('infrastructure.migration.importFailed'), err.message);
         return;
       }
-      // A large backup can exceed the request body cap (default 25mb) — give an actionable message
+      // A large backup can exceed the request body cap (default 25mb) â€” give an actionable message
       // instead of a bare "Payload Too Large". The status is carried on the Error by the api client.
       // IMPORT_TOO_LARGE is a different refusal: the gateway has no memory to restore the backup, and
       // its message says how much it can, which raising the cap would not change.

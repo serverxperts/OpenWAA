@@ -9,124 +9,197 @@ export function renderAdminPlansHtml(nonce: string): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Super Admin Plan Builder — WhatsMsg</title>
+  <title>Plans | WhatsMsg</title>
   <style nonce="${n}">
-    :root { --bg:#070d0c; --card:#0d1614; --inp:#121f1c; --border:rgba(255,255,255,0.09); --ink:#f1f7f5; --muted:#98aba5; --brand:#10b981; --warn:#f59e0b; --danger:#ef4444; }
-    * { box-sizing:border-box; }
-    html,body { margin:0; padding:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow-x:hidden; }
-    .wrap { max-width:1240px; margin:0 auto; padding:20px; }
-    .topbar { border-bottom:1px solid var(--border); background:#09110f; padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
-    .grid { display:grid; grid-template-columns:1.15fr 0.85fr; gap:20px; margin-top:18px; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; min-width:0; }
-    .row-2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-    label { display:block; font-size:0.8rem; color:var(--muted); margin-bottom:5px; font-weight:600; }
-    input, select, textarea { width:100%; padding:9px 11px; border-radius:8px; border:1px solid var(--border); background:var(--inp); color:var(--ink); font-size:0.9rem; }
-    .field { margin-bottom:12px; }
-    .switches { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:8px; }
-    .sw { display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--inp); border:1px solid var(--border); border-radius:8px; font-size:0.84rem; cursor:pointer; }
-    .sw input { width:auto; }
-    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 15px; border-radius:8px; font-weight:600; font-size:0.88rem; border:1px solid transparent; cursor:pointer; }
-    .btn-primary { background:var(--brand); color:#03150f; }
-    .btn-outline { background:transparent; border-color:var(--border); color:var(--ink); }
-    .badge { display:inline-block; padding:3px 9px; border-radius:999px; font-size:0.74rem; font-weight:700; background:rgba(16,185,129,0.14); color:#6ee7b7; border:1px solid rgba(16,185,129,0.3); }
-    .badge-warn { background:rgba(245,158,11,0.14); color:#fcd34d; border-color:rgba(245,158,11,0.3); }
-    .err-box { background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#fca5a5; padding:10px 12px; border-radius:8px; font-size:0.84rem; margin-top:10px; }
-    table { width:100%; border-collapse:collapse; font-size:0.85rem; }
-    th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); }
-    @media (max-width: 960px) { .grid, .row-2, .switches { grid-template-columns:1fr; } }
+    :root {
+      --bg: #0f172a;
+      --sidebar: #111827;
+      --card: #162032;
+      --inp: #0f172a;
+      --border: rgba(148, 163, 184, 0.14);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --brand: #10b981;
+      --brand-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow-x: hidden; }
+    a { color: inherit; text-decoration: none; }
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar { width: 240px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border); padding: 18px 12px; display: flex; flex-direction: column; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
+    .brand img { width: 30px; height: 30px; border-radius: 8px; }
+    .brand-name { font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em; }
+    .brand-ver { font-size: 0.72rem; color: var(--muted); display: block; }
+    .nav { display: grid; gap: 4px; }
+    .nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; font-size: 0.9rem; color: var(--muted); font-weight: 500; transition: 0.15s ease; }
+    .nav-item:hover { background: rgba(255,255,255,0.04); color: var(--ink); }
+    .nav-item.active { background: var(--brand-soft); color: #34d399; font-weight: 600; }
+    .main { flex: 1; min-width: 0; padding: 26px 28px; }
+    .page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+    .page-head h1 { margin: 0; font-size: 1.55rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .page-sub { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; min-width: 0; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    input, select, textarea { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--inp); color: var(--ink); font-size: 0.9rem; outline: none; }
+    input:focus, select:focus { border-color: var(--brand); }
+    input:disabled { opacity: 0.45; cursor: not-allowed; }
+    .field { margin-bottom: 12px; }
+    .switches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+    .sw { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--inp); border: 1px solid var(--border); border-radius: 8px; font-size: 0.84rem; cursor: pointer; }
+    .sw input { width: auto; accent-color: var(--brand); }
+    .quota-box { border: 1px solid rgba(16,185,129,0.24); background: rgba(16,185,129,0.05); border-radius: 10px; padding: 14px; margin: 12px 0; }
+    .quota-box.is-disabled { opacity: 0.55; border-color: var(--border); background: rgba(255,255,255,0.02); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 15px; border-radius: 8px; font-weight: 600; font-size: 0.88rem; border: 1px solid transparent; cursor: pointer; }
+    .btn-primary { background: var(--brand); color: #052e1f; }
+    .btn-primary:hover { background: #34d399; }
+    .btn-outline { background: transparent; border-color: var(--border); color: var(--ink); }
+    .btn-outline:hover { border-color: var(--brand); background: var(--brand-soft); }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; background: var(--brand-soft); color: #34d399; border: 1px solid rgba(16,185,129,0.3); }
+    .badge-warn { background: rgba(245,158,11,0.14); color: #fcd34d; border-color: rgba(245,158,11,0.3); }
+    .err-box { background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); color: #fca5a5; padding: 10px 12px; border-radius: 8px; font-size: 0.84rem; margin-top: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    @media (max-width: 960px) {
+      .shell { flex-direction: column; }
+      .sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
+      .nav { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+      .grid, .row-2, .switches { grid-template-columns: 1fr; }
+      .main { padding: 18px 14px; }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
-      <strong>WhatsMsg Super Admin</strong>
-      <span class="badge">Plan Builder</span>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <a class="btn btn-outline" href="/">Public Landing</a>
-      <a class="btn btn-outline" href="/login">Operator Dashboard</a>
-      <button id="btnAdminLogout" class="btn btn-outline" type="button" style="display:none;">Lock / Logout</button>
-    </div>
-  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <div>
+        <div class="brand">
+          <img src="/openwa_logo.webp" alt="WhatsMsg" />
+          <div>
+            <span class="brand-name">WhatsMsg</span>
+            <span class="brand-ver">SaaS Admin</span>
+          </div>
+        </div>
+        <nav class="nav">
+          <a class="nav-item" href="/login">Dashboard</a>
+          <a class="nav-item" href="/sessions">Sessions</a>
+          <a class="nav-item" href="/chats">Chats</a>
+          <a class="nav-item" href="/webhooks">Webhooks</a>
+          <a class="nav-item" href="/templates">Templates</a>
+          <a class="nav-item" href="/api-keys">API Keys</a>
+          <a class="nav-item active" href="/admin/plans">Plans</a>
+          <a class="nav-item" href="/">Public Landing</a>
+        </nav>
+      </div>
+      <button id="btnAdminLogout" class="btn btn-outline" type="button" style="width:100%;display:none;">Lock / Logout</button>
+    </aside>
 
-  <main class="wrap">
-    <div id="authCard" class="card" style="max-width:440px;margin:48px auto;display:none;">
-      <h2 style="margin:0 0 8px;">Admin API Key Required</h2>
-      <p style="margin:0 0 14px;color:var(--muted);font-size:0.88rem;">Enter your Super Admin API Key (role: admin) to create, preview, and publish SaaS plans.</p>
-      <form id="authForm">
-        <div class="field"><label for="adminKeyInput">Admin API Key (x-api-key)</label><input id="adminKeyInput" type="password" required /></div>
-        <button class="btn btn-primary" style="width:100%;" type="submit">Unlock Plan Builder</button>
-      </form>
-      <div id="authErr" style="color:#fca5a5;font-size:0.85rem;margin-top:10px;"></div>
-    </div>
-
-    <div id="builderApp" style="display:none;">
-      <div class="grid">
-        <section class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-            <h2 id="formTitle" style="margin:0;font-size:1.2rem;">Create New Plan</h2>
-            <button id="btnResetForm" class="btn btn-outline" type="button">+ New Plan</button>
-          </div>
-          <input id="editPlanId" type="hidden" />
-          <div class="row-2">
-            <div class="field"><label for="pName">Plan Name</label><input id="pName" placeholder="Starter Monthly" required /></div>
-            <div class="field"><label for="pSlug">Slug (URL ID)</label><input id="pSlug" placeholder="starter-monthly" /></div>
-          </div>
-          <div class="row-2">
-            <div class="field"><label for="pPeriod">Billing Period</label><select id="pPeriod"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
-            <div class="field"><label for="pPrice">Price (INR)</label><input id="pPrice" type="number" min="0" value="999" /></div>
-          </div>
-          <div class="field"><label for="pDesc">Description</label><input id="pDesc" placeholder="Best for growing teams" /></div>
-          <div class="row-2">
-            <div class="field"><label for="pDevLimit">Max Linked Devices</label><input id="pDevLimit" type="number" min="1" value="1" /></div>
-            <div class="field"><label for="pBulkCap">Bulk Cap (recipients/campaign)</label><input id="pBulkCap" type="number" min="0" value="0" /></div>
-          </div>
-          <div class="row-2">
-            <div class="field"><label for="pSendLimit">Monthly Send Limit / Device</label><input id="pSendLimit" type="number" min="0" value="5000" /></div>
-            <div class="field"><label for="pRecvLimit">Monthly Receive Limit / Device</label><input id="pRecvLimit" type="number" min="0" value="5000" /></div>
-          </div>
-          <div class="row-2" style="margin-bottom:12px;">
-            <label class="sw"><input id="pBulkOn" type="checkbox" /> Bulk Messaging ON</label>
-            <label class="sw"><input id="pPublic" type="checkbox" checked /> Visible on Public Pricing</label>
-          </div>
-
-          <label>Customer Features (ON/OFF)</label>
-          <div id="featureSwitches" class="switches"></div>
-
-          <label style="margin-top:14px;">Approved Plugins (ON/OFF)</label>
-          <div id="pluginSwitches" class="switches"></div>
-
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;">
-            <button id="btnSaveDraft" class="btn btn-outline" type="button">Save Draft</button>
-            <button id="btnPreview" class="btn btn-outline" type="button">Preview &amp; Check Dependencies</button>
-            <button id="btnPublish" class="btn btn-primary" type="button">Publish Plan</button>
-          </div>
-          <div id="formMsg" style="margin-top:10px;font-size:0.88rem;"></div>
-          <div id="depErrors" class="err-box" style="display:none;"></div>
-        </section>
-
-        <aside style="display:grid;gap:20px;align-content:start;">
-          <div class="card">
-            <h3 style="margin:0 0 10px;">Live Pricing Card Preview</h3>
-            <div id="previewCard" style="background:var(--inp);border:1px solid var(--border);border-radius:10px;padding:16px;"></div>
-          </div>
-
-          <div class="card">
-            <h3 style="margin:0 0 10px;">All Plans &amp; Versions</h3>
-            <div id="plansList" style="display:grid;gap:10px;"></div>
-          </div>
-        </aside>
+    <main class="main">
+      <div class="page-head">
+        <div>
+          <h1>Plans &amp; Quotas <span class="badge">CONNECTED</span></h1>
+          <p class="page-sub">Create, preview, and publish Monthly or Yearly WhatsMsg SaaS plans with API quotas and plugin gates.</p>
+        </div>
       </div>
 
-      <section class="card" style="margin-top:20px;overflow-x:auto;">
-        <h3 style="margin:0 0 12px;">Customer Subscriptions &amp; Plan Versions</h3>
-        <table>
-          <thead><tr><th>Workspace</th><th>Customer</th><th>Plan</th><th>Version</th><th>Status</th><th>Expires</th></tr></thead>
-          <tbody id="subsBody"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
-        </table>
-      </section>
-    </div>
-  </main>
+      <div id="authCard" class="card" style="max-width:440px;margin:48px auto;display:none;">
+        <h2 style="margin:0 0 8px;">Admin API Key Required</h2>
+        <p style="margin:0 0 14px;color:var(--muted);font-size:0.88rem;">Enter your Super Admin API Key (<code>x-api-key</code>) to create, preview, and publish plans.</p>
+        <form id="authForm">
+          <div class="field"><label for="adminKeyInput">Admin API Key</label><input id="adminKeyInput" type="password" required /></div>
+          <button class="btn btn-primary" style="width:100%;" type="submit">Unlock Plan Builder</button>
+        </form>
+        <div id="authErr" style="color:#fca5a5;font-size:0.85rem;margin-top:10px;"></div>
+      </div>
+
+      <div id="builderApp" style="display:none;">
+        <div class="grid">
+          <section class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <h2 id="formTitle" style="margin:0;font-size:1.15rem;">Create New Plan</h2>
+              <button id="btnResetForm" class="btn btn-outline" type="button">+ New Plan</button>
+            </div>
+            <input id="editPlanId" type="hidden" />
+            <div class="row-2">
+              <div class="field"><label for="pName">Plan Name</label><input id="pName" placeholder="Starter Monthly" required /></div>
+              <div class="field"><label for="pSlug">Slug (URL ID)</label><input id="pSlug" placeholder="starter-monthly" /></div>
+            </div>
+            <div class="row-2">
+              <div class="field"><label for="pPeriod">Billing Period</label><select id="pPeriod"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
+              <div class="field"><label for="pPrice">Price (INR)</label><input id="pPrice" type="number" min="0" value="999" /></div>
+            </div>
+            <div class="field"><label for="pDesc">Description</label><input id="pDesc" placeholder="Best for growing teams" /></div>
+            <div class="row-2">
+              <div class="field"><label for="pDevLimit">Max Linked Devices</label><input id="pDevLimit" type="number" min="1" value="1" /></div>
+              <div class="field"><label for="pBulkCap">Bulk Cap (recipients/campaign)</label><input id="pBulkCap" type="number" min="0" value="0" /></div>
+            </div>
+            <div class="row-2" style="margin-bottom:12px;">
+              <label class="sw"><input id="pBulkOn" type="checkbox" /> Bulk Messaging ON</label>
+              <label class="sw"><input id="pPublic" type="checkbox" checked /> Visible on Public Pricing</label>
+            </div>
+
+            <label>Customer Features (ON/OFF)</label>
+            <div id="featureSwitches" class="switches"></div>
+
+            <div id="apiQuotaBox" class="quota-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+                <strong style="font-size:0.88rem;">API Messaging Quotas (<code>api_access</code> only)</strong>
+                <span id="apiQuotaNote" style="font-size:0.76rem;color:var(--muted);">Applies to API send &amp; receive per device/month</span>
+              </div>
+              <div class="row-2">
+                <div class="field" style="margin-bottom:0;">
+                  <label for="pSendLimit">Monthly Send Limit / Device</label>
+                  <input id="pSendLimit" type="number" min="0" value="5000" />
+                  <label class="sw" style="margin-top:6px;"><input id="pSendUnlimited" type="checkbox" /> Unlimited Send</label>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label for="pRecvLimit">Monthly Receive Limit / Device</label>
+                  <input id="pRecvLimit" type="number" min="0" value="5000" />
+                  <label class="sw" style="margin-top:6px;"><input id="pRecvUnlimited" type="checkbox" /> Unlimited Receive</label>
+                </div>
+              </div>
+            </div>
+
+            <label style="margin-top:14px;">Approved Plugins (ON/OFF)</label>
+            <div id="pluginSwitches" class="switches"></div>
+
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;">
+              <button id="btnSaveDraft" class="btn btn-outline" type="button">Save Draft</button>
+              <button id="btnPreview" class="btn btn-outline" type="button">Preview &amp; Check Dependencies</button>
+              <button id="btnPublish" class="btn btn-primary" type="button">Publish Plan</button>
+            </div>
+            <div id="formMsg" style="margin-top:10px;font-size:0.88rem;"></div>
+            <div id="depErrors" class="err-box" style="display:none;"></div>
+          </section>
+
+          <aside style="display:grid;gap:20px;align-content:start;">
+            <div class="card">
+              <h3 style="margin:0 0 10px;">Live Pricing Card Preview</h3>
+              <div id="previewCard" style="background:var(--inp);border:1px solid var(--border);border-radius:10px;padding:16px;"></div>
+            </div>
+
+            <div class="card">
+              <h3 style="margin:0 0 10px;">All Plans &amp; Versions</h3>
+              <div id="plansList" style="display:grid;gap:10px;"></div>
+            </div>
+          </aside>
+        </div>
+
+        <section class="card" style="margin-top:20px;overflow-x:auto;">
+          <h3 style="margin:0 0 12px;">Customer Subscriptions &amp; Plan Versions</h3>
+          <table>
+            <thead><tr><th>Workspace</th><th>Customer</th><th>Plan</th><th>Version</th><th>Status</th><th>Expires</th></tr></thead>
+            <tbody id="subsBody"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+  </div>
 
   <script nonce="${n}">
     (function () {
@@ -145,11 +218,37 @@ export function renderAdminPlansHtml(nonce: string): string {
         });
       }
 
+      function syncQuotaControls() {
+        const apiCb = document.querySelector('[data-feat="api_access"]');
+        const apiOn = apiCb ? apiCb.checked : true;
+        const box = document.getElementById('apiQuotaBox');
+        const sendUnl = document.getElementById('pSendUnlimited');
+        const recvUnl = document.getElementById('pRecvUnlimited');
+        const sendInp = document.getElementById('pSendLimit');
+        const recvInp = document.getElementById('pRecvLimit');
+        if (!apiOn) {
+          box.classList.add('is-disabled');
+          sendUnl.disabled = true;
+          recvUnl.disabled = true;
+          sendInp.disabled = true;
+          recvInp.disabled = true;
+        } else {
+          box.classList.remove('is-disabled');
+          sendUnl.disabled = false;
+          recvUnl.disabled = false;
+          sendInp.disabled = sendUnl.checked;
+          recvInp.disabled = recvUnl.checked;
+        }
+      }
+
       function readForm() {
         const features = {};
         document.querySelectorAll('[data-feat]').forEach(function (el) { features[el.getAttribute('data-feat')] = el.checked; });
         const plugins = {};
         document.querySelectorAll('[data-plug]').forEach(function (el) { plugins[el.getAttribute('data-plug')] = el.checked; });
+        const apiOn = Boolean(features.api_access);
+        const sendLimit = !apiOn ? 0 : (document.getElementById('pSendUnlimited').checked ? -1 : Number(document.getElementById('pSendLimit').value || 0));
+        const recvLimit = !apiOn ? 0 : (document.getElementById('pRecvUnlimited').checked ? -1 : Number(document.getElementById('pRecvLimit').value || 0));
         return {
           name: document.getElementById('pName').value,
           slug: document.getElementById('pSlug').value || undefined,
@@ -158,8 +257,8 @@ export function renderAdminPlansHtml(nonce: string): string {
           description: document.getElementById('pDesc').value,
           deviceLimit: Number(document.getElementById('pDevLimit').value || 1),
           bulkMaxRecipients: Number(document.getElementById('pBulkCap').value || 0),
-          monthlySendLimitPerDevice: Number(document.getElementById('pSendLimit').value || 0),
-          monthlyReceiveLimitPerDevice: Number(document.getElementById('pRecvLimit').value || 0),
+          monthlySendLimitPerDevice: sendLimit,
+          monthlyReceiveLimitPerDevice: recvLimit,
           bulkMessagingEnabled: document.getElementById('pBulkOn').checked,
           isPublic: document.getElementById('pPublic').checked,
           features: features,
@@ -168,16 +267,19 @@ export function renderAdminPlansHtml(nonce: string): string {
       }
 
       function renderLivePreview() {
+        syncQuotaControls();
         const f = readForm();
         const feats = Object.keys(f.features).filter(function (k) { return f.features[k]; });
         const plugs = Object.keys(f.plugins).filter(function (k) { return f.plugins[k]; });
+        const sendTxt = !f.features.api_access ? 'API OFF' : (f.monthlySendLimitPerDevice < 0 ? 'Unlimited' : f.monthlySendLimitPerDevice);
+        const recvTxt = !f.features.api_access ? 'API OFF' : (f.monthlyReceiveLimitPerDevice < 0 ? 'Unlimited' : f.monthlyReceiveLimitPerDevice);
         document.getElementById('previewCard').innerHTML =
           '<span class="badge">' + esc(f.billingPeriod.toUpperCase()) + (f.isPublic ? ' &middot; PUBLIC' : ' &middot; HIDDEN') + '</span>'
           + '<h4 style="margin:10px 0 4px;">' + esc(f.name || 'Untitled Plan') + '</h4>'
           + '<div style="font-size:1.6rem;font-weight:800;margin:6px 0;">&#8377;' + Number(f.priceInr || 0).toLocaleString('en-IN') + '</div>'
           + '<div style="font-size:0.84rem;color:var(--muted);display:grid;gap:4px;">'
           + '<div>Devices: ' + f.deviceLimit + '</div>'
-          + '<div>Send/dev/mo: ' + f.monthlySendLimitPerDevice + ' | Receive/dev/mo: ' + f.monthlyReceiveLimitPerDevice + '</div>'
+          + '<div>API Send/dev/mo: ' + esc(sendTxt) + ' | API Receive/dev/mo: ' + esc(recvTxt) + '</div>'
           + '<div>Bulk: ' + (f.bulkMessagingEnabled ? ('ON (cap ' + f.bulkMaxRecipients + ')') : 'OFF') + '</div>'
           + '<div>Features: ' + (feats.join(', ') || 'None') + '</div>'
           + '<div>Plugins: ' + (plugs.join(', ') || 'None') + '</div>'
@@ -186,7 +288,7 @@ export function renderAdminPlansHtml(nonce: string): string {
 
       function buildSwitches() {
         document.getElementById('featureSwitches').innerHTML = (catalog.features || []).map(function (k) {
-          return '<label class="sw"><input type="checkbox" data-feat="' + esc(k) + '" /> ' + esc(k) + '</label>';
+          return '<label class="sw"><input type="checkbox" data-feat="' + esc(k) + '"' + (k === 'api_access' ? ' checked' : '') + ' /> ' + esc(k) + '</label>';
         }).join('');
         document.getElementById('pluginSwitches').innerHTML = (catalog.plugins || []).map(function (p) {
           return '<label class="sw"><input type="checkbox" data-plug="' + esc(p.id) + '" /> ' + esc(p.name) + '</label>';
@@ -210,8 +312,12 @@ export function renderAdminPlansHtml(nonce: string): string {
         document.getElementById('pDesc').value = p.description || '';
         document.getElementById('pPrice').value = v.priceInr || 0;
         document.getElementById('pDevLimit').value = v.deviceLimit || 1;
-        document.getElementById('pSendLimit').value = v.monthlySendLimitPerDevice || 0;
-        document.getElementById('pRecvLimit').value = v.monthlyReceiveLimitPerDevice || 0;
+        const sLim = Number(v.monthlySendLimitPerDevice ?? 0);
+        const rLim = Number(v.monthlyReceiveLimitPerDevice ?? 0);
+        document.getElementById('pSendUnlimited').checked = sLim < 0;
+        document.getElementById('pSendLimit').value = sLim < 0 ? 0 : sLim;
+        document.getElementById('pRecvUnlimited').checked = rLim < 0;
+        document.getElementById('pRecvLimit').value = rLim < 0 ? 0 : rLim;
         document.getElementById('pBulkOn').checked = Boolean(v.bulkMessagingEnabled);
         document.getElementById('pBulkCap').value = v.bulkMaxRecipients || 0;
         document.getElementById('pPublic').checked = Boolean(p.isPublic);
@@ -283,7 +389,7 @@ export function renderAdminPlansHtml(nonce: string): string {
           return null;
         }
         document.getElementById('editPlanId').value = d.plan.id;
-        msg.style.color = '#6ee7b7';
+        msg.style.color = '#34d399';
         msg.textContent = 'Saved draft v' + d.draftVersion.versionNumber + '.';
         if (d.errors && d.errors.length) {
           errBox.style.display = 'block';
@@ -331,7 +437,7 @@ export function renderAdminPlansHtml(nonce: string): string {
           return;
         }
         errBox.style.display = 'none';
-        document.getElementById('formMsg').style.color = '#6ee7b7';
+        document.getElementById('formMsg').style.color = '#34d399';
         document.getElementById('formMsg').textContent = 'Published v' + d.publishedVersion.versionNumber + ' live!';
         loadAll();
       });
@@ -344,6 +450,10 @@ export function renderAdminPlansHtml(nonce: string): string {
         document.getElementById('pName').value = '';
         document.getElementById('pSlug').value = '';
         document.getElementById('pDesc').value = '';
+        document.getElementById('pSendUnlimited').checked = false;
+        document.getElementById('pRecvUnlimited').checked = false;
+        document.getElementById('pSendLimit').value = 5000;
+        document.getElementById('pRecvLimit').value = 5000;
         renderLivePreview();
       });
 

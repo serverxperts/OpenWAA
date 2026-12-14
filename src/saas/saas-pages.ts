@@ -5,12 +5,12 @@ function escAttr(v: string): string {
 function baseCss(): string {
   return `
     :root {
-      --bg: #070d0c;
-      --surface: #0d1614;
-      --surface-2: #121f1c;
-      --border: rgba(255,255,255,0.09);
-      --ink: #f1f7f5;
-      --muted: #98aba5;
+      --bg: #0f172a;
+      --surface: #162032;
+      --surface-2: #0f172a;
+      --border: rgba(148,163,184,0.14);
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
       --brand: #10b981;
       --brand-dark: #059669;
       --brand-soft: rgba(16,185,129,0.14);
@@ -229,8 +229,8 @@ export function renderLandingHtml(nonce: string): string {
             + '<div class="plan-price">&#8377;' + Number(p.priceInr || 0).toLocaleString('en-IN') + ' <span>' + suffix + '</span></div>'
             + '<ul class="plan-list">'
             + '<li>' + Number(p.deviceLimit || 1) + ' Linked WhatsApp Device(s)</li>'
-            + '<li>' + Number(p.monthlySendLimitPerDevice || 0).toLocaleString('en-IN') + ' Send / device / month</li>'
-            + '<li>' + Number(p.monthlyReceiveLimitPerDevice || 0).toLocaleString('en-IN') + ' Receive / device / month</li>'
+            + '<li>API Send / dev / mo: ' + (!(p.features && p.features.api_access) ? 'OFF' : (Number(p.monthlySendLimitPerDevice) < 0 ? 'Unlimited' : Number(p.monthlySendLimitPerDevice || 0).toLocaleString('en-IN'))) + '</li>'
+            + '<li>API Receive / dev / mo: ' + (!(p.features && p.features.api_access) ? 'OFF' : (Number(p.monthlyReceiveLimitPerDevice) < 0 ? 'Unlimited' : Number(p.monthlyReceiveLimitPerDevice || 0).toLocaleString('en-IN'))) + '</li>'
             + '<li>Bulk Messaging: ' + (p.bulkMessagingEnabled ? ('ON (up to ' + Number(p.bulkMaxRecipients || 0) + ' recipients)') : 'OFF') + '</li>'
             + '<li>Features: ' + (enabledFeatures.length ? esc(enabledFeatures.join(', ')) : 'Core Access') + '</li>'
             + '<li>Plugins: ' + (enabledPlugins.length ? esc(enabledPlugins.join(', ')) : 'None') + '</li>'
@@ -501,7 +501,9 @@ export function renderCustomerPortalHtml(nonce: string): string {
 
         const devs = (d.usage && d.usage.devices) || [];
         document.getElementById('usageBody').innerHTML = devs.length ? devs.map(function (dev) {
-          return '<tr><td style="padding:8px;">' + esc(dev.name) + '</td><td style="padding:8px;">' + esc(dev.status) + '</td><td style="padding:8px;">' + dev.sentUsed + ' / ' + dev.sendRemaining + ' left</td><td style="padding:8px;">' + dev.receivedUsed + ' / ' + dev.receiveRemaining + ' left</td><td style="padding:8px;">' + (dev.resetAt ? new Date(dev.resetAt).toLocaleDateString() : '-') + '</td></tr>';
+          var sTxt = dev.isSendUnlimited ? (dev.sentUsed + ' / Unlimited') : (dev.sentUsed + ' / ' + dev.sendRemaining + ' left');
+          var rTxt = dev.isReceiveUnlimited ? (dev.receivedUsed + ' / Unlimited') : (dev.receivedUsed + ' / ' + dev.receiveRemaining + ' left');
+          return '<tr><td style="padding:8px;">' + esc(dev.name) + '</td><td style="padding:8px;">' + esc(dev.status) + '</td><td style="padding:8px;">' + sTxt + '</td><td style="padding:8px;">' + rTxt + '</td><td style="padding:8px;">' + (dev.resetAt ? new Date(dev.resetAt).toLocaleDateString() : '-') + '</td></tr>';
         }).join('') : '<tr><td colspan="5" style="padding:10px;color:var(--muted);">No devices linked yet.</td></tr>';
 
         const [pRes, bRes] = await Promise.all([fetch('/api/saas/public/plans'), fetch('/api/saas/billing/history')]);

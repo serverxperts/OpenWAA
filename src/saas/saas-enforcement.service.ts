@@ -206,8 +206,14 @@ export class SaasEnforcementService {
     if (ent.isOperator || !ent.planVersion || !ent.subscription) {
       return { reserved: false };
     }
+    if (!ent.planVersion.featuresJson?.api_access) {
+      return { reserved: false };
+    }
 
-    const limit = Math.max(0, Number(ent.planVersion.monthlySendLimitPerDevice || 0));
+    const limit = Number(ent.planVersion.monthlySendLimitPerDevice ?? 0);
+    if (limit < 0) {
+      return { reserved: false };
+    }
     const cycle = this.getCurrentBillingCycle(ent.subscription);
     await this.ensureUsageRow(workspaceId!, sessionId, cycle);
 
@@ -275,8 +281,14 @@ export class SaasEnforcementService {
     if (!ent.planVersion || !ent.subscription) {
       return { allowed: true, limitReached: false };
     }
+    if (!ent.planVersion.featuresJson?.api_access) {
+      return { allowed: true, limitReached: false };
+    }
 
-    const limit = Math.max(0, Number(ent.planVersion.monthlyReceiveLimitPerDevice || 0));
+    const limit = Number(ent.planVersion.monthlyReceiveLimitPerDevice ?? 0);
+    if (limit < 0) {
+      return { allowed: true, limitReached: false };
+    }
     const cycle = this.getCurrentBillingCycle(ent.subscription);
     await this.ensureUsageRow(workspaceId!, sessionId, cycle);
 
@@ -311,8 +323,8 @@ export class SaasEnforcementService {
       const row = cycle
         ? await this.usageRepo.findOne({ where: { sessionId: dev.id, periodKey: cycle.periodKey } })
         : null;
-      const sendLimit = planVersion ? Number(planVersion.monthlySendLimitPerDevice || 0) : 0;
-      const recvLimit = planVersion ? Number(planVersion.monthlyReceiveLimitPerDevice || 0) : 0;
+      const sendLimit = planVersion ? Number(planVersion.monthlySendLimitPerDevice ?? 0) : 0;
+      const recvLimit = planVersion ? Number(planVersion.monthlyReceiveLimitPerDevice ?? 0) : 0;
       const sentUsed = (row?.sentCount || 0) + (row?.sentReserved || 0);
       const recvUsed = row?.receivedCount || 0;
       perDevice.push({
@@ -322,10 +334,12 @@ export class SaasEnforcementService {
         phone: dev.phone,
         sentUsed,
         sendLimit,
-        sendRemaining: Math.max(0, sendLimit - sentUsed),
+        isSendUnlimited: sendLimit < 0,
+        sendRemaining: sendLimit < 0 ? -1 : Math.max(0, sendLimit - sentUsed),
         receivedUsed: recvUsed,
         receiveLimit: recvLimit,
-        receiveRemaining: Math.max(0, recvLimit - recvUsed),
+        isReceiveUnlimited: recvLimit < 0,
+        receiveRemaining: recvLimit < 0 ? -1 : Math.max(0, recvLimit - recvUsed),
         resetAt: cycle?.cycleEndsAt || null,
       });
     }

@@ -43,11 +43,11 @@ export function validatePlanDependencies(input: PlanDependencyInput): string[] {
   if (!Number.isInteger(input.deviceLimit) || input.deviceLimit < 1) {
     errors.push('Device limit must be at least 1.');
   }
-  if (!Number.isInteger(input.monthlySendLimitPerDevice) || input.monthlySendLimitPerDevice < 0) {
-    errors.push('Monthly Send limit per device must be 0 or greater.');
+  if (!Number.isInteger(input.monthlySendLimitPerDevice) || input.monthlySendLimitPerDevice < -1) {
+    errors.push('Monthly Send limit per device must be -1 (Unlimited) or 0+.');
   }
-  if (!Number.isInteger(input.monthlyReceiveLimitPerDevice) || input.monthlyReceiveLimitPerDevice < 0) {
-    errors.push('Monthly Receive limit per device must be 0 or greater.');
+  if (!Number.isInteger(input.monthlyReceiveLimitPerDevice) || input.monthlyReceiveLimitPerDevice < -1) {
+    errors.push('Monthly Receive limit per device must be -1 (Unlimited) or 0+.');
   }
   if (input.bulkMessagingEnabled) {
     if (!Number.isInteger(input.bulkMaxRecipients) || input.bulkMaxRecipients < 1) {

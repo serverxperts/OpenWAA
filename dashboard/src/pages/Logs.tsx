@@ -88,13 +88,13 @@ export function Logs() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `openwa-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `whatsmsg-logs-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     scheduleObjectUrlRevoke(url);
   };
 
   // Export the WHOLE audit history (honouring the active severity filter + search), not just the
-  // current page — paginate through the API up to a safety cap so a huge table can't OOM the tab. On
+  // current page â€” paginate through the API up to a safety cap so a huge table can't OOM the tab. On
   // a fetch error, report it and download nothing: the rows on screen would pass for the full export.
   const handleExportCsv = async () => {
     if (exporting) return;
@@ -234,13 +234,13 @@ export function Logs() {
                   {log.errorMessage && <span className="log-message">{log.errorMessage}</span>}
                 </span>
                 <span className="session" title={log.sessionName || log.sessionId || undefined}>
-                  {log.sessionName || log.sessionId || '—'}
+                  {log.sessionName || log.sessionId || 'â€”'}
                 </span>
                 <span className="api-key" title={log.apiKeyName || undefined}>
-                  {log.apiKeyName || '—'}
+                  {log.apiKeyName || 'â€”'}
                 </span>
                 <span className="ip" title={log.ipAddress || undefined}>
-                  {log.ipAddress || '—'}
+                  {log.ipAddress || 'â€”'}
                 </span>
                 <span>
                   <span className={`severity-badge ${log.severity}`}>{t(`logs.severity.${log.severity}`)}</span>
