@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { forwardRef, Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SaasWorkspace } from './entities/saas-workspace.entity';
@@ -13,15 +13,22 @@ import { ApiKey } from '../modules/auth/entities/api-key.entity';
 import { SaasService } from './saas.service';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasPublicController } from './saas-public.controller';
+import { SaasPortalController } from './saas-portal.controller';
 import { SaasPlansService } from './saas-plans.service';
 import { SaasAdminController } from './saas-admin.controller';
 import { SaasEnforcementService } from './saas-enforcement.service';
 import { SaasEnforcementGuard } from './saas-enforcement.guard';
 import { SaasBillingService } from './saas-billing.service';
+import { SessionModule } from '../modules/session/session.module';
+import { MessageModule } from '../modules/message/message.module';
+import { WebhookModule } from '../modules/webhook/webhook.module';
 
 @Global()
 @Module({
   imports: [
+    forwardRef(() => SessionModule),
+    forwardRef(() => MessageModule),
+    forwardRef(() => WebhookModule),
     TypeOrmModule.forFeature(
       [
         SaasWorkspace,
@@ -37,7 +44,7 @@ import { SaasBillingService } from './saas-billing.service';
     ),
     TypeOrmModule.forFeature([ApiKey], 'main'),
   ],
-  controllers: [SaasPublicController, SaasAdminController],
+  controllers: [SaasPublicController, SaasPortalController, SaasAdminController],
   providers: [
     SaasService,
     SaasAuthService,

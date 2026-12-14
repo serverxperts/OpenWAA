@@ -5,9 +5,9 @@ import { SaasAuthService } from './saas-auth.service';
 import { SaasEnforcementService } from './saas-enforcement.service';
 import { SaasBillingService } from './saas-billing.service';
 
-const SAAS_COOKIE_NAME = 'whatsmsg_saas_token';
+export const SAAS_COOKIE_NAME = 'whatsmsg_saas_token';
 
-function extractSaasToken(req: Request): string | null {
+export function extractSaasToken(req: Request): string | null {
   const authHeader = req.headers['authorization'];
   if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
     return authHeader.slice(7).trim();
