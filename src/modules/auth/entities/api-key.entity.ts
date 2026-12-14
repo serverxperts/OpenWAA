@@ -59,6 +59,9 @@ export class ApiKey {
   @Column({ type: 'datetime', nullable: true })
   lastUsedAt!: Date | null;
 
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  workspaceId!: string | null;
+
   @Column({ type: 'int', default: 0 })
   usageCount!: number;
 

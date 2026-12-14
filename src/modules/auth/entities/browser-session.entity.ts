@@ -14,6 +14,12 @@ export class BrowserSession {
   @Column({ type: 'varchar', length: 36 })
   apiKeyId!: string;
 
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  workspaceId!: string | null;
+
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  userId!: string | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 
