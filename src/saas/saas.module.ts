@@ -11,6 +11,8 @@ import { Session } from '../modules/session/entities/session.entity';
 import { SaasService } from './saas.service';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasPublicController } from './saas-public.controller';
+import { SaasPlansService } from './saas-plans.service';
+import { SaasAdminController } from './saas-admin.controller';
 
 @Module({
   imports: [
@@ -28,8 +30,8 @@ import { SaasPublicController } from './saas-public.controller';
       'data',
     ),
   ],
-  controllers: [SaasPublicController],
-  providers: [SaasService, SaasAuthService],
-  exports: [SaasService, SaasAuthService, TypeOrmModule],
+  controllers: [SaasPublicController, SaasAdminController],
+  providers: [SaasService, SaasAuthService, SaasPlansService],
+  exports: [SaasService, SaasAuthService, SaasPlansService, TypeOrmModule],
 })
 export class SaasModule {}

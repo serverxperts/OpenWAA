@@ -25,6 +25,7 @@ import {
   renderSignupHtml,
   renderVerifyEmailHtml,
 } from './saas/saas-pages';
+import { renderAdminPlansHtml } from './saas/saas-admin-pages';
 import { resolveCorsPolicy, isUpgradeInsecureRequestsEnabled, resolveBodyLimit } from './config/bootstrap-security';
 import { resolveRequestTimeoutMs } from './config/http-timeouts';
 import { parseTrustedProxies, resolveClientIp } from './common/utils/ip';
@@ -170,6 +171,11 @@ export function configureApp(app: INestApplication, options: ConfigureAppOptions
     if (p === '/portal') {
       res.setHeader('Cache-Control', 'no-store');
       res.type('html').send(renderCustomerPortalHtml(nonce));
+      return;
+    }
+    if (p === '/admin/plans') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(renderAdminPlansHtml(nonce));
       return;
     }
     return next();
