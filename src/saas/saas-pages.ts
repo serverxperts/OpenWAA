@@ -803,11 +803,12 @@ export function renderCustomerPortalHtml(nonce: string): string {
         });
 
         if (currentSessions.length && document.getElementById('docCurl')) {
-          document.getElementById('docCurl').textContent =
-            'curl -X POST "https://whatsmsg.in/api/messages/' + currentSessions[0].id + '/send-text" \\\\\\n' +
-            '  -H "Content-Type: application/json" \\\\\\n' +
-            '  -H "x-api-key: YOUR_API_KEY" \\\\\\n' +
-            '  -d \'{"chatId":"919876543210","text":"Hello from WhatsMsg!"}\'';
+          document.getElementById('docCurl').textContent = [
+            'curl -X POST "https://whatsmsg.in/api/messages/' + currentSessions[0].id + '/send-text" \\\\',
+            '  -H "Content-Type: application/json" \\\\',
+            '  -H "x-api-key: YOUR_API_KEY" \\\\',
+            '  -d ' + JSON.stringify({ chatId: '919876543210', text: 'Hello from WhatsMsg!' })
+          ].join('\\n');
         }
         loadWebhooks();
       }
