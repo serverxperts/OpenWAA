@@ -9,6 +9,7 @@ import { SaasSubscription } from './entities/saas-subscription.entity';
 import { SaasPaymentOrder } from './entities/saas-payment-order.entity';
 import { SaasDeviceUsageMonthly } from './entities/saas-device-usage.entity';
 import { Session } from '../modules/session/entities/session.entity';
+import { ApiKey } from '../modules/auth/entities/api-key.entity';
 import { SaasService } from './saas.service';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasPublicController } from './saas-public.controller';
@@ -16,6 +17,7 @@ import { SaasPlansService } from './saas-plans.service';
 import { SaasAdminController } from './saas-admin.controller';
 import { SaasEnforcementService } from './saas-enforcement.service';
 import { SaasEnforcementGuard } from './saas-enforcement.guard';
+import { SaasBillingService } from './saas-billing.service';
 
 @Global()
 @Module({
@@ -33,6 +35,7 @@ import { SaasEnforcementGuard } from './saas-enforcement.guard';
       ],
       'data',
     ),
+    TypeOrmModule.forFeature([ApiKey], 'main'),
   ],
   controllers: [SaasPublicController, SaasAdminController],
   providers: [
@@ -40,8 +43,9 @@ import { SaasEnforcementGuard } from './saas-enforcement.guard';
     SaasAuthService,
     SaasPlansService,
     SaasEnforcementService,
+    SaasBillingService,
     { provide: APP_GUARD, useClass: SaasEnforcementGuard },
   ],
-  exports: [SaasService, SaasAuthService, SaasPlansService, SaasEnforcementService, TypeOrmModule],
+  exports: [SaasService, SaasAuthService, SaasPlansService, SaasEnforcementService, SaasBillingService, TypeOrmModule],
 })
 export class SaasModule {}

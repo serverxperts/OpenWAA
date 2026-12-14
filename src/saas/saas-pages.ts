@@ -435,6 +435,38 @@ export function renderCustomerPortalHtml(nonce: string): string {
         <div class="card"><div class="mini-label">Linked Devices</div><div id="devUsage" style="font-size:1.3rem;font-weight:800;margin-top:6px;">0 / 0</div></div>
         <div class="card"><div class="mini-label">Plan Expiry</div><div id="planExpiry" style="font-size:1.3rem;font-weight:800;margin-top:6px;">-</div></div>
       </div>
+
+      <div class="grid-2" style="margin-top:18px;">
+        <section class="card">
+          <h3 style="margin:0 0 10px;">Subscribe / Renew Plan (UPI)</h3>
+          <div class="field"><label for="buyPlanSelect">Select Published Plan</label><select id="buyPlanSelect"></select></div>
+          <button id="btnPayNow" class="btn btn-primary" type="button">Pay via YouPI-PG UPI</button>
+          <div id="payMsg" style="margin-top:10px;font-size:0.86rem;"></div>
+        </section>
+        <section class="card">
+          <h3 style="margin:0 0 10px;">Workspace API Key</h3>
+          <p style="margin:0 0 10px;color:var(--muted);font-size:0.86rem;">Use your workspace key as <code>x-api-key</code> when calling REST APIs.</p>
+          <div id="apiKeyList" style="font-size:0.88rem;margin-bottom:10px;"></div>
+          <button id="btnRotateKey" class="btn btn-outline" type="button">Generate / Rotate API Key</button>
+          <div id="newKeyBox" style="margin-top:10px;font-size:0.84rem;word-break:break-all;"></div>
+        </section>
+      </div>
+
+      <section class="card" style="margin-top:18px;overflow-x:auto;">
+        <h3 style="margin:0 0 10px;">Per-Device Monthly Send &amp; Receive Usage</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:0.88rem;">
+          <thead><tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Device</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Status</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Send (Used / Remaining)</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Receive (Used / Remaining)</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Quota Reset</th></tr></thead>
+          <tbody id="usageBody"><tr><td colspan="5" style="padding:10px;color:var(--muted);">No devices linked yet.</td></tr></tbody>
+        </table>
+      </section>
+
+      <section class="card" style="margin-top:18px;overflow-x:auto;">
+        <h3 style="margin:0 0 10px;">Payment &amp; Billing History</h3>
+        <table style="width:100%;border-collapse:collapse;font-size:0.88rem;">
+          <thead><tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Order Ref</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Amount</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Status</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Date</th></tr></thead>
+          <tbody id="ordersBody"><tr><td colspan="4" style="padding:10px;color:var(--muted);">No payments yet.</td></tr></tbody>
+        </table>
+      </section>
     </div>
   </main>
   <script nonce="${n}">
@@ -442,6 +474,7 @@ export function renderCustomerPortalHtml(nonce: string): string {
       const loginView = document.getElementById('loginView');
       const dashView = document.getElementById('dashView');
       const btnLogout = document.getElementById('btnLogout');
+      function esc(s) { return String(s == null ? '' : s).replace(/[&"'<>]/g, function (c) { return ({ '&':'&amp;','"':'&quot;',"'":'&#39;','<':'&lt;','>':'&gt;' })[c]; }); }
 
       async function loadMe() {
         const res = await fetch('/api/saas/me');
@@ -465,7 +498,58 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const devLimit = sub && sub.planVersion ? sub.planVersion.deviceLimit : 0;
         document.getElementById('devUsage').textContent = (d.usage ? d.usage.linkedDevices : 0) + ' / ' + devLimit;
         document.getElementById('planExpiry').textContent = sub && sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : 'Pending Payment';
+
+        const devs = (d.usage && d.usage.devices) || [];
+        document.getElementById('usageBody').innerHTML = devs.length ? devs.map(function (dev) {
+          return '<tr><td style="padding:8px;">' + esc(dev.name) + '</td><td style="padding:8px;">' + esc(dev.status) + '</td><td style="padding:8px;">' + dev.sentUsed + ' / ' + dev.sendRemaining + ' left</td><td style="padding:8px;">' + dev.receivedUsed + ' / ' + dev.receiveRemaining + ' left</td><td style="padding:8px;">' + (dev.resetAt ? new Date(dev.resetAt).toLocaleDateString() : '-') + '</td></tr>';
+        }).join('') : '<tr><td colspan="5" style="padding:10px;color:var(--muted);">No devices linked yet.</td></tr>';
+
+        const [pRes, bRes] = await Promise.all([fetch('/api/saas/public/plans'), fetch('/api/saas/billing/history')]);
+        const pData = await pRes.json().catch(function () { return {}; });
+        const sel = document.getElementById('buyPlanSelect');
+        sel.innerHTML = '';
+        (pData.plans || []).forEach(function (p) {
+          const opt = document.createElement('option');
+          opt.value = p.slug;
+          opt.textContent = p.name + ' (' + p.billingPeriod + ' - INR ' + p.priceInr + ')';
+          if (sub && sub.plan && sub.plan.slug === p.slug) opt.selected = true;
+          sel.appendChild(opt);
+        });
+
+        const bData = await bRes.json().catch(function () { return {}; });
+        const keys = bData.apiKeys || [];
+        document.getElementById('apiKeyList').innerHTML = keys.length ? keys.map(function (k) { return '<div>Active Key Prefix: <code>' + esc(k.keyPrefix) + '...</code></div>'; }).join('') : '<span style="color:var(--muted);">No API key yet (unlocks after payment).</span>';
+        const orders = bData.orders || [];
+        document.getElementById('ordersBody').innerHTML = orders.length ? orders.map(function (o) {
+          return '<tr><td style="padding:8px;"><code>' + esc(o.orderRef) + '</code></td><td style="padding:8px;">&#8377;' + Number(o.amountInr || 0) + '</td><td style="padding:8px;"><span class="badge">' + esc(o.status) + '</span></td><td style="padding:8px;">' + new Date(o.createdAt).toLocaleString() + '</td></tr>';
+        }).join('') : '<tr><td colspan="4" style="padding:10px;color:var(--muted);">No payments yet.</td></tr>';
       }
+
+      document.getElementById('btnPayNow').addEventListener('click', async function () {
+        const payMsg = document.getElementById('payMsg');
+        const slug = document.getElementById('buyPlanSelect').value;
+        if (!slug) { payMsg.textContent = 'Please select a published plan.'; return; }
+        payMsg.textContent = 'Creating YouPI-PG checkout...';
+        const res = await fetch('/api/saas/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ planSlug: slug })
+        });
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { payMsg.style.color = '#ef4444'; payMsg.textContent = d.message || 'Checkout creation failed.'; return; }
+        payMsg.style.color = '#34d399';
+        payMsg.innerHTML = 'Order created! <a href="' + esc(d.checkoutUrl) + '" target="_blank" style="text-decoration:underline;font-weight:700;">Open UPI Checkout</a>';
+      });
+
+      document.getElementById('btnRotateKey').addEventListener('click', async function () {
+        const box = document.getElementById('newKeyBox');
+        const res = await fetch('/api/saas/api-keys/rotate', { method: 'POST' });
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { box.style.color = '#ef4444'; box.textContent = d.message || 'Cannot generate key.'; return; }
+        box.style.color = '#34d399';
+        box.textContent = 'New API Key (copy now): ' + d.plainKey;
+        loadMe();
+      });
 
       document.getElementById('loginForm').addEventListener('submit', async function (ev) {
         ev.preventDefault();

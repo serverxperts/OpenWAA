@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Public } from '../modules/auth/decorators/auth.decorators';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasEnforcementService } from './saas-enforcement.service';
+import { SaasBillingService } from './saas-billing.service';
 
 const SAAS_COOKIE_NAME = 'whatsmsg_saas_token';
 
@@ -28,6 +29,7 @@ export class SaasPublicController {
   constructor(
     private readonly saasAuth: SaasAuthService,
     private readonly enforcement: SaasEnforcementService,
+    private readonly billing: SaasBillingService,
   ) {}
 
   @Public()
@@ -117,5 +119,49 @@ export class SaasPublicController {
       throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
     }
     return this.enforcement.getWorkspaceUsageSummary(payload.workspaceId);
+  }
+
+  @Public()
+  @Post('billing/checkout')
+  async createCheckout(@Req() req: Request, @Body() body: { planSlug?: string }) {
+    const token = extractSaasToken(req);
+    const payload = this.saasAuth.verifySessionToken(token);
+    if (!payload) {
+      throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
+    }
+    return this.billing.createCheckoutOrder(payload.workspaceId, body?.planSlug || '');
+  }
+
+  @Public()
+  @Get('billing/history')
+  async billingHistory(@Req() req: Request) {
+    const token = extractSaasToken(req);
+    const payload = this.saasAuth.verifySessionToken(token);
+    if (!payload) {
+      throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
+    }
+    return this.billing.getBillingHistory(payload.workspaceId);
+  }
+
+  @Public()
+  @Post('api-keys/rotate')
+  async rotateApiKey(@Req() req: Request) {
+    const token = extractSaasToken(req);
+    const payload = this.saasAuth.verifySessionToken(token);
+    if (!payload) {
+      throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
+    }
+    return this.billing.rotateWorkspaceApiKey(payload.workspaceId);
+  }
+
+  @Public()
+  @Post('webhooks/youpi')
+  async youpiWebhook(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Headers('x-gateway-signature') signature: string | undefined,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const raw = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body || {});
+    return this.billing.handleYoupiWebhook(raw, signature, body || {});
   }
 }
