@@ -807,7 +807,7 @@ export function renderCustomerPortalHtml(nonce: string): string {
             'curl -X POST "https://whatsmsg.in/api/messages/' + currentSessions[0].id + '/send-text" \\\\',
             '  -H "Content-Type: application/json" \\\\',
             '  -H "x-api-key: YOUR_API_KEY" \\\\',
-            '  -d ' + JSON.stringify({ chatId: '919876543210', text: 'Hello from WhatsMsg!' })
+            '  -d ' + JSON.stringify({ chatId: '919876543210@c.us', text: 'Hello from WhatsMsg!' })
           ].join('\\n');
         }
         loadWebhooks();

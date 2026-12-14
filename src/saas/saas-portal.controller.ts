@@ -145,10 +145,16 @@ export class SaasPortalController {
     await this.enforcement.getActiveEntitlement(workspaceId);
     await this.enforcement.assertFeatureEnabled(workspaceId, 'api_access');
     await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
-    const chatId = String(body?.chatId || '').trim();
+    const rawChatId = String(body?.chatId || '').trim();
     const text = String(body?.text || '').trim();
-    if (!chatId || !text) {
+    if (!rawChatId || !text) {
       throw new BadRequestException('Recipient number/chatId and message text are required.');
+    }
+    const chatId = rawChatId.includes('@')
+      ? rawChatId
+      : `${rawChatId.replace(/[^\d]/g, '')}@c.us`;
+    if (!chatId || chatId === '@c.us') {
+      throw new BadRequestException('Enter a valid phone number with country code or WhatsApp chatId.');
     }
     const reservation = await this.enforcement.reserveSendQuota(workspaceId, sessionId, 1);
     try {
