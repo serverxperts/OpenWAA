@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Query, Req, Res, UnauthorizedException } f
 import type { Request, Response } from 'express';
 import { Public } from '../modules/auth/decorators/auth.decorators';
 import { SaasAuthService } from './saas-auth.service';
+import { SaasEnforcementService } from './saas-enforcement.service';
 
 const SAAS_COOKIE_NAME = 'whatsmsg_saas_token';
 
@@ -24,7 +25,10 @@ function extractSaasToken(req: Request): string | null {
 
 @Controller('saas')
 export class SaasPublicController {
-  constructor(private readonly saasAuth: SaasAuthService) {}
+  constructor(
+    private readonly saasAuth: SaasAuthService,
+    private readonly enforcement: SaasEnforcementService,
+  ) {}
 
   @Public()
   @Get('public/plans')
@@ -102,5 +106,16 @@ export class SaasPublicController {
       throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
     }
     return this.saasAuth.getMe(payload);
+  }
+
+  @Public()
+  @Get('usage')
+  async usage(@Req() req: Request) {
+    const token = extractSaasToken(req);
+    const payload = this.saasAuth.verifySessionToken(token);
+    if (!payload) {
+      throw new UnauthorizedException('Please sign in to your WhatsMsg customer account.');
+    }
+    return this.enforcement.getWorkspaceUsageSummary(payload.workspaceId);
   }
 }

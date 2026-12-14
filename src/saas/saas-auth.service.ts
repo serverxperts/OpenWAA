@@ -14,6 +14,7 @@ import { SaasPlan } from './entities/saas-plan.entity';
 import { SaasPlanVersion, SaasPlanVersionStatus } from './entities/saas-plan-version.entity';
 import { SaasSubscription, SaasSubscriptionStatus } from './entities/saas-subscription.entity';
 import { Session } from '../modules/session/entities/session.entity';
+import { SaasEnforcementService } from './saas-enforcement.service';
 
 export interface SaasTokenPayload {
   sub: string;
@@ -37,6 +38,7 @@ export class SaasAuthService {
     private readonly subscriptionRepo: Repository<SaasSubscription>,
     @InjectRepository(Session, 'data')
     private readonly sessionRepo: Repository<Session>,
+    private readonly enforcement: SaasEnforcementService,
   ) {}
 
   private getSigningSecret(): string {
@@ -340,9 +342,7 @@ export class SaasAuthService {
       planVersion = await this.planVersionRepo.findOne({ where: { id: subscription.planVersionId } });
     }
 
-    const linkedDeviceCount = await this.sessionRepo.count({
-      where: { workspaceId: user.workspaceId },
-    });
+    const usageSummary = await this.enforcement.getWorkspaceUsageSummary(user.workspaceId);
 
     return {
       user: {
@@ -394,9 +394,7 @@ export class SaasAuthService {
               : null,
           }
         : null,
-      usage: {
-        linkedDevices: linkedDeviceCount,
-      },
+      usage: usageSummary,
     };
   }
 }

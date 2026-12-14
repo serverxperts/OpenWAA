@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SaasWorkspace } from './entities/saas-workspace.entity';
 import { SaasUser } from './entities/saas-user.entity';
@@ -13,7 +14,10 @@ import { SaasAuthService } from './saas-auth.service';
 import { SaasPublicController } from './saas-public.controller';
 import { SaasPlansService } from './saas-plans.service';
 import { SaasAdminController } from './saas-admin.controller';
+import { SaasEnforcementService } from './saas-enforcement.service';
+import { SaasEnforcementGuard } from './saas-enforcement.guard';
 
+@Global()
 @Module({
   imports: [
     TypeOrmModule.forFeature(
@@ -31,7 +35,13 @@ import { SaasAdminController } from './saas-admin.controller';
     ),
   ],
   controllers: [SaasPublicController, SaasAdminController],
-  providers: [SaasService, SaasAuthService, SaasPlansService],
-  exports: [SaasService, SaasAuthService, SaasPlansService, TypeOrmModule],
+  providers: [
+    SaasService,
+    SaasAuthService,
+    SaasPlansService,
+    SaasEnforcementService,
+    { provide: APP_GUARD, useClass: SaasEnforcementGuard },
+  ],
+  exports: [SaasService, SaasAuthService, SaasPlansService, SaasEnforcementService, TypeOrmModule],
 })
 export class SaasModule {}

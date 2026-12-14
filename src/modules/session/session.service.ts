@@ -12,6 +12,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DEFAULT_OPERATOR_WORKSPACE_ID } from '../../saas/saas.constants';
 import { PRUNE_PAUSE_MS_SQLITE, payloadRuns } from '../../common/utils/batched-prune';
 import { warmFind } from '../../database/off-thread-reads';
 import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
@@ -577,7 +578,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     }
   }
 
-  async create(dto: CreateSessionDto): Promise<Session> {
+  async create(dto: CreateSessionDto, workspaceId?: string | null): Promise<Session> {
     // Check if session with same name exists
     const existing = await this.sessionRepository.findOne({
       where: { name: dto.name },
@@ -592,6 +593,7 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
       config: dto.config || {},
       proxyUrl: dto.proxyUrl || null,
       proxyType: dto.proxyType || null,
+      workspaceId: workspaceId || DEFAULT_OPERATOR_WORKSPACE_ID,
       status: SessionStatus.CREATED,
     });
 

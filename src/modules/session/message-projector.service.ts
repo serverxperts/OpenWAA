@@ -3,6 +3,7 @@ import { LidMappingStoreService } from '../../engine/identity/lid-mapping-store.
 import { chatKind } from '../../engine/identity/wa-id';
 import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SaasEnforcementService } from '../../saas/saas-enforcement.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, type FindOneOptions, type FindOptionsWhere, Repository, In, Not } from 'typeorm';
 import { warmFind } from '../../database/off-thread-reads';
@@ -612,6 +613,7 @@ export class MessageProjector {
     // The Baileys stores, shared services: the clear of an unlinked account runs against them, with no engine.
     @Optional() private readonly baileysMessageStore?: BaileysMessageStoreService,
     @Optional() private readonly chatStateStore?: ChatStateStoreService,
+    @Optional() private readonly saasEnforcement?: SaasEnforcementService,
   ) {
     // The queue the delivery service keeps its refused dispatches in, so a pass withdraws or rewrites what a kept change
     // touches before the events it touches go out; one of its own where none is wired (a projector built standalone).
@@ -1654,6 +1656,20 @@ export class MessageProjector {
       try {
         const finalMessage = await prepared;
         if (finalMessage) {
+          if (this.saasEnforcement && !message.fromMe && message.type !== 'revoked') {
+            const sess = await this.sessionRepository.findOne({ where: { id } }).catch(() => null);
+            if (sess && !this.saasEnforcement.isOperatorWorkspace(sess.workspaceId)) {
+              const dup = await this.messageRepository.findOne({ where: { sessionId: id, waMessageId: message.id } }).catch(() => null);
+              if (!dup) {
+                const recv = await this.saasEnforcement.consumeReceiveQuota(sess.workspaceId, id);
+                if (!recv.allowed) {
+                  this.logger.warn(`Monthly Receive quota reached for session ${id}; dropping inbound projection`);
+                  outcome.resolve(undefined);
+                  return;
+                }
+              }
+            }
+          }
           outcome.resolve(await this.commitInboundMessage(id, engine, finalMessage, delivery.entry, engineIdentity));
         }
       } catch (err) {

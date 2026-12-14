@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SaasEnforcementService } from '../../saas/saas-enforcement.service';
 import { markEngineSendFailure } from '../../common/errors/engine-send-failure';
 import { markNothingSent } from '../../common/errors/engine-not-sent.error';
 import { handOverSend, isHandOverRefusal } from './idempotency/run-idempotent-send';
@@ -310,6 +311,8 @@ export class MessageSendService {
     // sent while the quoted message's `message:received` hooks still run stores an empty quote.
     @Optional()
     private readonly messageProjector?: MessageProjector,
+    @Optional()
+    private readonly saasEnforcement?: SaasEnforcementService,
   ) {
     // Registered as the service is built, before the queue's first pass: what the last process kept comes back first.
     this.recovery = this.messageProjector?.recoveryQueue?.();
@@ -480,11 +483,18 @@ export class MessageSendService {
       sessionId,
     );
     let release: SettleAdmission | undefined;
+    let quotaRes: { reserved: boolean; periodKey?: string } | undefined;
     // Everything a sender does before its PENDING row is written runs in here (the plugin gate, the
     // engine lookup, preparation and initial persistence), so a failure hands its pacing admission back: with no
     // row it never counts, and holding it would refuse the caller's next send near the cap.
     let persisted = false;
     try {
+      if (this.saasEnforcement) {
+        const sess = await this.sessionService.findOne(sessionId).catch(() => null);
+        if (sess && !this.saasEnforcement.isOperatorWorkspace(sess.workspaceId)) {
+          quotaRes = await this.saasEnforcement.reserveSendQuota(sess.workspaceId, sessionId, 1);
+        }
+      }
       release = await this.pacing.assertSendAllowed(
         sessionId,
         chatId,
@@ -512,6 +522,12 @@ export class MessageSendService {
       // Nothing was handed to the engine yet, whatever failed: a keyed send frees its key for it.
       throw markNothingSent(error);
     } finally {
+      if (quotaRes?.reserved && quotaRes.periodKey && this.saasEnforcement) {
+        void (persisted
+          ? this.saasEnforcement.commitSendQuota(sessionId, quotaRes.periodKey, 1)
+          : this.saasEnforcement.releaseSendQuota(sessionId, quotaRes.periodKey, 1)
+        ).catch(() => {});
+      }
       release?.(persisted);
       lifetime.close();
     }

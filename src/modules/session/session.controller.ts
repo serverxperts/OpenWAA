@@ -17,6 +17,7 @@ import {
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiQuery, ApiExtraModels, getSchemaPath } from '@nestjs/swagger';
 import { SessionService } from './session.service';
+import { DEFAULT_OPERATOR_WORKSPACE_ID } from '../../saas/saas.constants';
 import { MAX_SESSION_ID_LENGTH, SessionIdPipe } from './session-id.pipe';
 import { MAX_SESSION_CONFIG_BYTES } from './dto/recognised-session-config.validator';
 import {
@@ -136,7 +137,7 @@ export class SessionController {
     if (dto.config && isCapabilityDenied(apiKey, ApiKeyCapability.SESSIONS_CONFIG)) {
       throw new ForbiddenException(`API key is blocked from this capability (${ApiKeyCapability.SESSIONS_CONFIG})`);
     }
-    const session = await this.sessionService.create(dto);
+    const session = await this.sessionService.create(dto, apiKey?.workspaceId);
     await this.auditService.logInfo(AuditAction.SESSION_CREATED, {
       sessionId: session.id,
       sessionName: session.name,
@@ -192,7 +193,11 @@ export class SessionController {
       name,
     });
     const now = await this.sessionService.leaseClockNow?.();
-    return sessions.map(s => this.transformSession(s, now));
+    const scoped =
+      apiKey?.workspaceId && apiKey.workspaceId !== DEFAULT_OPERATOR_WORKSPACE_ID
+        ? sessions.filter(s => s.workspaceId === apiKey.workspaceId)
+        : sessions;
+    return scoped.map(s => this.transformSession(s, now));
   }
 
   @ChatScoped('agnostic')
