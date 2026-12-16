@@ -4052,15 +4052,38 @@ describe('BaileysEvents poll votes', () => {
     );
   });
 
-  it('falls back to messageTimestamp when senderTimestampMs is a plain { low, high } object', async () => {
+  it('decodes a plain serialized { low, high, unsigned } Long senderTimestampMs and falls back on unusable objects', async () => {
     const { events, onPollVote } = setup();
-    const vote = makeVoteEnvelope({ pollCreatorJid: peerPhone, voterJid: voterPhone }, ['Pizza'], {
+    const expectedMs = 1_786_000_010_500;
+    const decodedVote = makeVoteEnvelope({ pollCreatorJid: peerPhone, voterJid: voterPhone }, ['Pizza'], {
       key: { participant: voterPhone },
-      senderTimestampMs: { low: 1_786_000_000, high: 0 },
+      senderTimestampMs: {
+        low: expectedMs >>> 0,
+        high: Math.floor(expectedMs / 0x100000000),
+        unsigned: true,
+      },
       messageTimestamp: 1_786_000_050,
     });
 
-    events.handleMessagesUpsert({ type: 'notify', messages: [vote] });
+    events.handleMessagesUpsert({ type: 'notify', messages: [decodedVote] });
+    await flush();
+
+    expect(onPollVote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selectedOptions: ['Pizza'],
+        timestamp: 1_786_000_010,
+        timestampMs: expectedMs,
+      }),
+    );
+
+    onPollVote.mockClear();
+    const fallbackVote = makeVoteEnvelope({ pollCreatorJid: peerPhone, voterJid: voterPhone }, ['Pizza'], {
+      key: { id: 'VOTE-UNUSABLE', participant: voterPhone },
+      senderTimestampMs: { low: Number.NaN, high: 0 },
+      messageTimestamp: 1_786_000_050,
+    });
+
+    events.handleMessagesUpsert({ type: 'notify', messages: [fallbackVote] });
     await flush();
 
     expect(onPollVote).toHaveBeenCalledWith(
@@ -4686,6 +4709,52 @@ describe('BaileysEvents preparation room and unlink fencing', () => {
       expect(putStoredMessage).not.toHaveBeenCalled();
       expect(onMessage).not.toHaveBeenCalled();
       expect(recordMessage).not.toHaveBeenCalled();
+    });
+
+    it('suppresses error logging in processInboundMessage catch when yieldSlot rejects after fenceStoredWrites', async () => {
+      const loggerError = jest.fn();
+      const events = new BaileysEvents(
+        makeHost({
+          logger: { log: jest.fn(), warn: jest.fn(), error: loggerError, debug: jest.fn() } as never,
+        }),
+      );
+      const processInbound = (
+        events as unknown as {
+          processInboundMessage: (
+            msg: WAMessage,
+            opts: { generation: number; yieldSlot?: <R>(fn: () => Promise<R>) => Promise<R> },
+          ) => Promise<void>;
+        }
+      ).processInboundMessage.bind(events);
+
+      const yieldSlot = jest.fn(() => {
+        events.fenceStoredWrites();
+        return Promise.reject(new Error('ConcurrencyLimiter closed'));
+      });
+
+      await processInbound(
+        {
+          key: { id: 'YIELD-CLOSED-1', remoteJid: '628111@s.whatsapp.net', fromMe: false },
+          messageTimestamp: 1_700_000_000,
+          message: { reactionMessage: { text: '👍', key: { id: 'TARGET-1', remoteJid: '628111@s.whatsapp.net' } } },
+        },
+        { generation: events.getStoredWriteGeneration(), yieldSlot },
+      );
+
+      expect(yieldSlot).toHaveBeenCalledTimes(1);
+      expect(loggerError).not.toHaveBeenCalled();
+
+      // Without a generation fence, an unexpected failure still logs an error.
+      const unexpectedYield = jest.fn(() => Promise.reject(new Error('unexpected change failure')));
+      await processInbound(
+        {
+          key: { id: 'YIELD-ERR-1', remoteJid: '628111@s.whatsapp.net', fromMe: false },
+          messageTimestamp: 1_700_000_000,
+          message: { reactionMessage: { text: '👍', key: { id: 'TARGET-2', remoteJid: '628111@s.whatsapp.net' } } },
+        },
+        { generation: events.getStoredWriteGeneration(), yieldSlot: unexpectedYield },
+      );
+      expect(loggerError).toHaveBeenCalledWith(expect.stringContaining('YIELD-ERR-1'), 'unexpected change failure');
     });
 
     it('does not re-insert editedWhileInFlight via stale target fallback after inbound completes mid-await', async () => {

@@ -180,22 +180,25 @@ export class PluginsService {
       throw new NotFoundException(`Plugin ${id} not found`);
     }
 
+    const canonicalId = plugin.manifest.id;
     if (plugin.status === PluginStatus.ENABLED) {
       // Converge the persisted decision even on the no-op path, so a plugin left running by an older
       // build (which had no such field) is still restored after the next restart.
-      await this.persistOperatorEnabled(id, true);
-      return { success: true, message: `Plugin ${id} is already enabled` };
+      await this.persistOperatorEnabled(canonicalId, true);
+      return { success: true, message: `Plugin ${canonicalId} is already enabled` };
     }
 
     try {
-      await this.pluginLoader.enablePlugin(id);
+      await this.pluginLoader.enablePlugin(canonicalId);
       // Only after the lifecycle actually succeeded: a plugin that failed to enable must not be
       // restored on every boot just to fail again.
-      await this.persistOperatorEnabled(id, true);
-      return { success: true, message: `Plugin ${id} enabled successfully` };
+      await this.persistOperatorEnabled(canonicalId, true);
+      return { success: true, message: `Plugin ${canonicalId} enabled successfully` };
     } catch (error) {
       // Running, but the decision could not be stored: stop it again, or it would run now and not after a restart.
-      if (error instanceof PluginRegistryWriteError) await this.pluginLoader.disablePlugin(id).catch(() => undefined);
+      if (error instanceof PluginRegistryWriteError) {
+        await this.pluginLoader.disablePlugin(canonicalId).catch(() => undefined);
+      }
       return {
         success: false,
         message: error instanceof Error ? error.message : String(error),
@@ -301,8 +304,8 @@ export class PluginsService {
       // an allowConfigHosts key at another origin gets no stored secret back.
       // Evaluate secret restoration inside PluginLifecycle's per-plugin lock so a racing base-host
       // redirect or sibling config write cannot cause stale secrets to be restored.
-      const buildMerged = (current: typeof plugin): Record<string, unknown> => {
-        const stored = this.pluginLoader.getRegistryEntry(id)?.config ?? {};
+      const buildMerged = (current: typeof plugin, storedConfig?: Record<string, unknown>): Record<string, unknown> => {
+        const stored = storedConfig ?? this.pluginLoader.getRegistryEntry(id)?.config ?? {};
         const base = getBuiltInBaseConfig(current);
         return restoreSecretConfig(
           config,
@@ -406,11 +409,15 @@ export class PluginsService {
     }
     // Anchored to the package's own directory: the plugin is loaded by this point, and a package
     // found in the legacy plugins directory does not live under the configured root.
-    const base = path.resolve(this.pluginLoader.getPluginPackageDir(id));
+    const base = path.resolve(this.pluginLoader.getPluginPackageDir(plugin.manifest.id));
+    const basePrefix = base.endsWith(path.sep) ? base : base + path.sep;
     let file: string;
     try {
-      file = resolvePluginEntryPath(base, entry);
+      file = path.resolve(resolvePluginEntryPath(base, entry));
     } catch {
+      throw new NotFoundException(`Config UI entry not found for plugin ${id}`);
+    }
+    if (file === base || !file.startsWith(basePrefix)) {
       throw new NotFoundException(`Config UI entry not found for plugin ${id}`);
     }
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
@@ -421,7 +428,8 @@ export class PluginsService {
     // re-check containment before reading an arbitrary host file into the main process and serving it.
     const real = fs.realpathSync(file);
     const realBase = fs.realpathSync(base);
-    if (real !== realBase && !real.startsWith(realBase + path.sep)) {
+    const realBasePrefix = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
+    if (real === realBase || !real.startsWith(realBasePrefix)) {
       throw new NotFoundException(`Config UI entry not found for plugin ${id}`);
     }
     return fs.readFileSync(real, 'utf-8');
@@ -449,8 +457,12 @@ export class PluginsService {
     if (this.pluginLoader.getPlugin(manifest.id)) {
       throw new ConflictException(`Plugin "${manifest.id}" is already installed`);
     }
-    const pluginsDir = this.pluginLoader.getPluginsDir();
-    const dir = path.join(pluginsDir, manifest.id);
+    const pluginsDir = path.resolve(this.pluginLoader.getPluginsDir());
+    const pluginsDirPrefix = pluginsDir.endsWith(path.sep) ? pluginsDir : pluginsDir + path.sep;
+    const dir = path.resolve(pluginsDir, manifest.id);
+    if (dir === pluginsDir || !dir.startsWith(pluginsDirPrefix)) {
+      throw new BadRequestException(`Invalid plugin id "${manifest.id}"`);
+    }
     // A surviving directory does not prove a surviving package. Under the shipped layout it is also
     // the plugin's `ctx.storage` root, created the first time the plugin was enabled and left behind
     // when the code goes (a container recreate with the packages in the image layer and the data on
@@ -464,7 +476,7 @@ export class PluginsService {
       // `existsSync` answers for the link's TARGET, so narrowing the guard above must not also
       // narrow containment: a link planted at this path, or anywhere along an archive entry's path,
       // would send every write below, and the rollback's delete, wherever it points.
-      const dirStat = lstatIfPresent(dir);
+      const dirStat = lstatIfPresent(dir, pluginsDir);
       if (dirStat?.isSymbolicLink() || fs.realpathSync(dir) !== path.join(fs.realpathSync(pluginsDir), manifest.id)) {
         throw new ConflictException(`A plugin directory "${manifest.id}" already exists`);
       }
@@ -477,8 +489,13 @@ export class PluginsService {
           entry.relPath,
           detail => new ConflictException(`Cannot install "${manifest.id}": "${entry.relPath}" ${detail}`),
         );
-        const dest = path.join(dir, entry.relPath);
-        const destStat = lstatIfPresent(dest);
+        const dest = path.resolve(dir, entry.relPath);
+        if (!dest.startsWith(dir + path.sep)) {
+          throw new ConflictException(
+            `Cannot install "${manifest.id}": "${entry.relPath}" escapes the plugin directory`,
+          );
+        }
+        const destStat = lstatIfPresent(dest, dir);
         if (destStat && destStat.isDirectory()) {
           throw new ConflictException(`Cannot install "${manifest.id}": "${entry.relPath}" is a directory`);
         }

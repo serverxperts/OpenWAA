@@ -19,6 +19,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
+import { isSharedMainDatabase } from '../../database/main-connection';
 import { randomUUID } from 'crypto';
 import { hostname } from 'os';
 import { createLogger } from '../../common/services/logger.service';
@@ -341,7 +342,7 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
   }
 
   private isSharedMainDb(): boolean {
-    return this.mainDataSource?.options?.type === 'postgres';
+    return isSharedMainDatabase(this.mainDataSource);
   }
 
   afterInit() {
@@ -371,7 +372,8 @@ export class EventsGateway implements OnGatewayInit, OnGatewayConnection, OnGate
       );
     }
     if (!this.restrictedPresence && isWsRedisEnabled()) {
-      const nodeId = this.configService.get<string>('session.nodeId') || process.env.NODE_ID || hostname();
+      const nodeId =
+        this.configService.get<string>('session.nodeId')?.trim() || process.env.NODE_ID?.trim() || hostname();
       this.restrictedPresence = WsRestrictedPresenceTracker.createDefault(nodeId, () =>
         this.hasLocalRestrictedSocket(),
       );

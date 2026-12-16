@@ -1,4 +1,4 @@
-import { InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import AdmZip from 'adm-zip';
@@ -7,10 +7,12 @@ import * as os from 'os';
 import * as path from 'path';
 import type { DataSource } from 'typeorm';
 import type { CacheService } from '../../common/cache/cache.service';
+import { LoggerService } from '../../common/services/logger.service';
 import { HookManager } from '../hooks';
 import { PluginKvEntity } from './entities/plugin-kv.entity';
 import { PluginRegistryEntity } from './entities/plugin-registry.entity';
-import { updatePluginConfigDurable } from './plugin-lifecycle';
+import { PLUGIN_INSTANCE_PORT } from './plugin-host-ports';
+import { PluginInstanceSanitizationError, updatePluginConfigDurable } from './plugin-lifecycle';
 import { PluginLoaderService } from './plugin-loader.service';
 import {
   PLUGIN_REGISTRY_INVALIDATION_CHANNEL,
@@ -21,6 +23,11 @@ import { PluginUninstallingError } from './plugin-uninstaller';
 import { PluginWorkerHost } from './sandbox/plugin-worker-host';
 import { PluginInstance, PluginRegistryEntry, PluginStatus, PluginType } from './plugin.interfaces';
 import { PluginsService } from '../../modules/plugins/plugins.service';
+import { ScopeBindingService } from '../../modules/integration/scope-binding.service';
+import type { PluginInstanceService } from '../../modules/integration/plugin-instance.service';
+import type { AuditService } from '../../modules/audit/audit.service';
+import type { Repository } from 'typeorm';
+import type { Session } from '../../modules/session/entities/session.entity';
 
 interface FakePgRegistryRow {
   pluginId: string;
@@ -369,6 +376,7 @@ describe('PluginStorageService PostgreSQL HA mode', () => {
     const storage1 = new PluginStorageService(makeConfig(), pg.dataSource);
     await storage1.onModuleInit();
     expect(storage1.getAllEntries()).toEqual([]);
+    storage1.onModuleDestroy();
 
     const fallbackDate = new Date('2026-02-02T00:00:00.000Z');
     pg.registryRows.set('good', {
@@ -395,6 +403,7 @@ describe('PluginStorageService PostgreSQL HA mode', () => {
     await storage2.onModuleInit();
     expect(storage2.getAllEntries()).toHaveLength(1);
     expect(storage2.getPluginEntry('good')?.updatedAt).toEqual(fallbackDate);
+    storage2.onModuleDestroy();
   });
 
   it('persists durable mutations to Postgres, publishes invalidations, and rolls back on mustPersist failure', async () => {
@@ -483,6 +492,7 @@ describe('PluginStorageService PostgreSQL HA mode', () => {
     storage.deletePluginEntry('be');
     await storage.flushRegistryWrites();
     expect(storage.getPluginEntry('be')).toBeUndefined();
+    storage.onModuleDestroy();
   });
 
   it('reloads entries on remote Redis invalidation and reconnect, ignoring self and malformed messages', async () => {
@@ -632,6 +642,29 @@ describe('PluginStorageService PostgreSQL HA mode', () => {
     // deletePluginData removes both plugin_kv rows and local directory.
     await storage.deletePluginData('kv-plugin');
     expect(await kv.list()).toEqual([]);
+    storage.onModuleDestroy();
+  });
+
+  it('rejects oversized binary payloads on PostgreSQL plugin_kv before JSON.stringify and writes compact JSON', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const storage = new PluginStorageService(makeConfig(50 * 1024 * 1024), pg.dataSource);
+    await storage.onModuleInit();
+    const kv = storage.createPluginStorage('kv-guard');
+
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+    const queriesBefore = pg.query.mock.calls.length;
+    const start = performance.now();
+    await expect(kv.set('k', new Uint8Array(20_000_000))).rejects.toThrow(/binary|typed array/i);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(50);
+    expect(stringifySpy).not.toHaveBeenCalled();
+    expect(pg.query.mock.calls.length).toBe(queriesBefore);
+    stringifySpy.mockRestore();
+
+    await kv.set('obj', { a: 1, b: [2, 3] });
+    expect(pg.kvRows.get('kv-guard\0obj')?.valueJson).toBe('{"a":1,"b":[2,3]}');
+    storage.onModuleDestroy();
   });
 
   it('does not clobber newer durable config when setPluginStatus queues behind setPluginConfigDurable', async () => {
@@ -843,7 +876,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
   it('reconciles remote config, session scope, enable, disable, and uninstall without writing status back to Postgres', async () => {
     const { pg, cache, storage, loader } = createHarness();
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const onConfigChange = jest.fn();
     const onEnable = jest.fn();
@@ -1334,7 +1367,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     });
 
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
     await storage.flushRegistryWrites();
 
     const setStatusSpy = jest.spyOn(storage, 'setPluginStatus');
@@ -1448,7 +1481,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     }
 
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
     await storage.flushRegistryWrites();
 
     expect(loader.isRestorePending('boot-a')).toBe(true);
@@ -1863,7 +1896,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
       updatedAt: peerUpdated.updatedAt,
     });
 
-    loader.onModuleInit();
+    await loader.onModuleInit();
     await storage.flushRegistryWrites();
 
     // Must not issue any INSERT/UPDATE or Redis invalidation, and must preserve status=ENABLED + peer's latest config.
@@ -1905,7 +1938,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     fs.writeFileSync(path.join(dir, 'manifest.json'), '{not-valid-json');
 
     cache.published.length = 0;
-    loader.onModuleInit();
+    await loader.onModuleInit();
     await storage.flushRegistryWrites();
 
     const persisted = JSON.parse(pg.registryRows.get('broken-local')!.entryJson) as PluginRegistryEntry;
@@ -1919,7 +1952,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
   it('preserves configSchema defaults for extension plugins during syncFromRegistry', async () => {
     const { pg, cache, storage, loader } = createHarness();
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'ext-defaults');
     fs.mkdirSync(dir, { recursive: true });
@@ -2019,7 +2052,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     }
 
     const loader = new GatedDisableLoader(config, new HookManager(), storage, {} as unknown as ModuleRef);
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'race-disable');
     fs.mkdirSync(dir, { recursive: true });
@@ -2119,7 +2152,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
 
     const loader = new GatedEnableLoader(config, new HookManager(), storage, {} as unknown as ModuleRef);
     const service = new PluginsService(loader, config);
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'enable-cfg-race');
     fs.mkdirSync(dir, { recursive: true });
@@ -2245,7 +2278,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
 
     const loader = new GatedDisableServiceLoader(config, new HookManager(), storage, {} as unknown as ModuleRef);
     const service = new PluginsService(loader, config);
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'disable-reenable-race');
     fs.mkdirSync(dir, { recursive: true });
@@ -2320,7 +2353,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
       updatedAt: existing.updatedAt,
     });
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const enableSpy = jest.spyOn(loader, 'enablePlugin');
 
@@ -2509,7 +2542,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     }
 
     const loader = new FakeHostLoader(config, new HookManager(), storage, {} as unknown as ModuleRef);
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'missed-del');
     fs.mkdirSync(dir, { recursive: true });
@@ -2699,7 +2732,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
 
     const loader = new GatedLoader(config, new HookManager(), storage, {} as unknown as ModuleRef);
     const service = new PluginsService(loader, config);
-    loader.onModuleInit();
+    await loader.onModuleInit();
 
     const dir = path.join(dataDir, 'plugins', 'evicted-before-write');
     fs.mkdirSync(dir, { recursive: true });
@@ -2902,7 +2935,7 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     });
 
     await storage.onModuleInit();
-    loader.onModuleInit();
+    await loader.onModuleInit();
     await storage.flushRegistryWrites();
 
     const emitRemoteConfig = async (id: string, token: string) => {
@@ -3121,5 +3154,1016 @@ describe('PluginLoaderService remote HA reconciliation and durable lifecycle', (
     expect(pg.registryRows.has('after-destroy-set')).toBe(false);
     expect(pg.registryRows.has('after-destroy-delete')).toBe(true);
     expect(cache.published).toEqual([]);
+  });
+
+  it('converges dropped Redis publishes via periodic fallback resync without notifying unchanged entries, and clears timer on destroy', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    const warnSpy = jest.spyOn(LoggerService.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const pg = createFakePostgresMainDataSource();
+      const cacheA = createFakeCacheService();
+      const cacheB = createFakeCacheService();
+      const cfg = { get: (key: string) => (key === 'dataDir' ? dataDir : undefined) } as unknown as ConfigService;
+
+      pg.registryRows.set('stable-plugin', {
+        pluginId: 'stable-plugin',
+        entryJson: JSON.stringify(makeEntry('stable-plugin', { config: { token: 'same' } })),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      });
+      pg.registryRows.set('rotated-plugin', {
+        pluginId: 'rotated-plugin',
+        entryJson: JSON.stringify(makeEntry('rotated-plugin', { config: { token: 'old-secret' } })),
+        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+      });
+
+      const storageA = new PluginStorageService(cfg, pg.dataSource, cacheA.cacheService);
+      const storageB = new PluginStorageService(cfg, pg.dataSource, cacheB.cacheService);
+      await storageA.onModuleInit();
+      await storageB.onModuleInit();
+
+      const notifiedB: Array<string | undefined> = [];
+      storageB.onRemoteRegistryChange(id => notifiedB.push(id));
+
+      // Simulate dropped Redis publishes on Replica A for both config rotation and enabledByOperator flip.
+      (cacheA.cacheService.publish as jest.Mock).mockResolvedValueOnce(false);
+      await storageA.setPluginConfigDurable('rotated-plugin', { token: 'rotated-secret' }, { mustPersist: true });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('publish'),
+        expect.objectContaining({ pluginId: 'rotated-plugin', action: 'registry_invalidation_publish_failed' }),
+      );
+      expect(storageB.getPluginEntry('rotated-plugin')?.config).toEqual({ token: 'old-secret' });
+      expect(storageB.getPluginEntry('rotated-plugin')?.enabledByOperator).toBeUndefined();
+      expect(notifiedB).toEqual([]);
+
+      // Also verify a rejected Redis publish logs a warning without throwing, and flip enabledByOperator silently.
+      warnSpy.mockClear();
+      (cacheA.cacheService.publish as jest.Mock).mockRejectedValueOnce(new Error('redis down'));
+      await storageA.setPluginConfigDurable('rotated-plugin', { token: 'rotated-secret-2' }, { mustPersist: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('redis down'),
+        expect.objectContaining({ pluginId: 'rotated-plugin', action: 'registry_invalidation_publish_failed' }),
+      );
+      (cacheA.cacheService.publish as jest.Mock).mockResolvedValueOnce(false);
+      await storageA.setPluginEnabledByOperatorDurable('rotated-plugin', true);
+
+      // Tick the periodic fallback resync timer (15s): peer B converges config + enabledByOperator and notifies ONLY rotated-plugin.
+      await jest.advanceTimersByTimeAsync(15_000);
+      await storageB.flushRegistryWrites();
+
+      expect(storageB.getPluginEntry('rotated-plugin')?.config).toEqual({ token: 'rotated-secret-2' });
+      expect(storageB.getPluginEntry('rotated-plugin')?.enabledByOperator).toBe(true);
+      expect(notifiedB).toEqual(['rotated-plugin']);
+
+      // Another tick with no changes must NOT fire spurious notifications.
+      notifiedB.length = 0;
+      await jest.advanceTimersByTimeAsync(15_000);
+      await storageB.flushRegistryWrites();
+      expect(notifiedB).toEqual([]);
+
+      // Version change notifies only the updated plugin.
+      pg.registryRows.set('stable-plugin', {
+        pluginId: 'stable-plugin',
+        entryJson: JSON.stringify(makeEntry('stable-plugin', { version: '2.0.0', config: { token: 'same' } })),
+        updatedAt: new Date('2026-02-01T00:00:00.000Z'),
+      });
+      await jest.advanceTimersByTimeAsync(15_000);
+      await storageB.flushRegistryWrites();
+      expect(notifiedB).toEqual(['stable-plugin']);
+
+      // Remote removal also converges and notifies only the removed plugin.
+      notifiedB.length = 0;
+      pg.registryRows.delete('rotated-plugin');
+      await jest.advanceTimersByTimeAsync(15_000);
+      await storageB.flushRegistryWrites();
+      expect(storageB.getPluginEntry('rotated-plugin')).toBeUndefined();
+      expect(notifiedB).toEqual(['rotated-plugin']);
+
+      // After onModuleDestroy, the timer is cleared and advancing time runs no further DB queries.
+      storageA.onModuleDestroy();
+      storageB.onModuleDestroy();
+      const queriesAfterDestroy = pg.query.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(pg.query.mock.calls.length).toBe(queriesAfterDestroy);
+    } finally {
+      warnSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('serializes cross-replica wildcard config projections with FOR UPDATE so peers neither clobber disjoint keys nor retract newer peer values', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const dir = path.join(dataDir, 'plugins', 'wc-ha');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({
+        id: 'wc-ha',
+        name: 'Wildcard HA',
+        version: '1.0.0',
+        type: PluginType.EXTENSION,
+        main: 'index.js',
+        permissions: [],
+      }),
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = class {};');
+
+    pg.registryRows.set('wc-ha', {
+      pluginId: 'wc-ha',
+      entryJson: JSON.stringify(makeEntry('wc-ha', { config: { apiToken: 'OLD', shared: 'keep' } })),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    // Two replicas sharing Postgres with no Redis pub/sub delivery between them (stale local cache on B).
+    const storageA = new PluginStorageService(cfg, pg.dataSource);
+    const storageB = new PluginStorageService(cfg, pg.dataSource);
+    const loaderA = new PluginLoaderService(cfg, new HookManager(), storageA, {} as unknown as ModuleRef);
+    const loaderB = new PluginLoaderService(cfg, new HookManager(), storageB, {} as unknown as ModuleRef);
+    await loaderA.onModuleInit();
+    await loaderB.onModuleInit();
+    await storageA.flushRegistryWrites();
+    await storageB.flushRegistryWrites();
+
+    const instancesDouble = {
+      list: jest.fn().mockResolvedValue([]),
+      releaseLeftTakeovers: jest.fn().mockResolvedValue(undefined),
+    } as unknown as PluginInstanceService;
+    const auditDouble = { logWarn: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+    const sessionsDouble = {} as unknown as Repository<Session>;
+
+    const scopeA = new ScopeBindingService(instancesDouble, loaderA, auditDouble, sessionsDouble);
+    const scopeB = new ScopeBindingService(instancesDouble, loaderB, auditDouble, sessionsDouble);
+
+    // Replica A projects keyA and updates apiToken to PEER-NEW.
+    await scopeA.applyScopeBinding('wc-ha', '*', { keyA: 'val-a', apiToken: 'PEER-NEW' }, true);
+
+    // Replica B still has stale local cache { apiToken: 'OLD', shared: 'keep' }.
+    // Replica B projects keyB and attempts to retract its old apiToken ('OLD').
+    await scopeB.applyScopeBinding('wc-ha', '*', { keyB: 'val-b' }, true, {
+      previousConfig: { apiToken: 'OLD' },
+    });
+
+    const persisted = JSON.parse(pg.registryRows.get('wc-ha')!.entryJson) as PluginRegistryEntry;
+    expect(persisted.config).toEqual({
+      shared: 'keep',
+      keyA: 'val-a',
+      keyB: 'val-b',
+      apiToken: 'PEER-NEW',
+    });
+    expect(loaderB.getPlugin('wc-ha')?.config).toEqual(persisted.config);
+
+    // Verify SELECT ... FOR UPDATE was used to serialize config updates in PostgreSQL.
+    const forUpdateQueries = pg.query.mock.calls.filter(([sql]) =>
+      String(sql).includes('FROM "plugin_registry" WHERE "pluginId" = $1 FOR UPDATE'),
+    );
+    expect(forUpdateQueries.length).toBeGreaterThanOrEqual(2);
+
+    await loaderA.onModuleDestroy();
+    await loaderB.onModuleDestroy();
+    storageA.onModuleDestroy();
+    storageB.onModuleDestroy();
+  });
+
+  it('runs sanitizeForBaseRedirect before committing when a stale replica triggers a base-host redirect against live PostgreSQL config', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const dir = path.join(dataDir, 'plugins', 'redirect-stale');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({
+        id: 'redirect-stale',
+        name: 'Redirect Stale',
+        version: '1.0.0',
+        type: PluginType.EXTENSION,
+        main: 'index.js',
+        permissions: ['net:fetch'],
+        net: { allow: [], allowConfigHosts: ['baseUrl'] },
+        configSchema: {
+          type: 'object',
+          properties: {
+            baseUrl: { type: 'string', title: 'Base URL' },
+            apiKey: { type: 'string', title: 'API Key', secret: true },
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = class {};');
+
+    pg.registryRows.set('redirect-stale', {
+      pluginId: 'redirect-stale',
+      entryJson: JSON.stringify(
+        makeEntry('redirect-stale', {
+          config: { baseUrl: 'https://host-a.example', apiKey: 'SECRET-A' },
+        }),
+      ),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const sanitizeOrder: string[] = [];
+    const sanitizeForBaseRedirect = jest.fn(
+      (_pluginId: string, prev: Record<string, unknown>, next: Record<string, unknown>) => {
+        sanitizeOrder.push(`sanitize:${String(prev.baseUrl)}->${String(next.baseUrl)}`);
+        return Promise.resolve();
+      },
+    );
+    const makeModuleRef = () =>
+      ({
+        get: (token: unknown) => (token === PLUGIN_INSTANCE_PORT ? { sanitizeForBaseRedirect } : undefined),
+      }) as unknown as ModuleRef;
+
+    const storageA = new PluginStorageService(cfg, pg.dataSource);
+    const storageB = new PluginStorageService(cfg, pg.dataSource);
+    const loaderA = new PluginLoaderService(cfg, new HookManager(), storageA, makeModuleRef());
+    const loaderB = new PluginLoaderService(cfg, new HookManager(), storageB, makeModuleRef());
+    await loaderA.onModuleInit();
+    await loaderB.onModuleInit();
+    await storageA.flushRegistryWrites();
+    await storageB.flushRegistryWrites();
+
+    // Replica A redirects baseUrl to host-b while Replica B keeps stale local host-a.
+    await updatePluginConfigDurable(
+      loaderA.getPlugin('redirect-stale')!,
+      { baseUrl: 'https://host-b.example', apiKey: 'SECRET-B' },
+      { mustPersist: true },
+    );
+    sanitizeForBaseRedirect.mockClear();
+    sanitizeOrder.length = 0;
+
+    // Intercept UPDATE to prove sanitizeForBaseRedirect runs BEFORE the UPDATE commits.
+    const baseQuery = pg.query.getMockImplementation()!;
+    pg.query.mockImplementation((sql: string, params: unknown[] = []) => {
+      if (sql.includes('UPDATE "plugin_registry"')) {
+        sanitizeOrder.push('update');
+      }
+      return baseQuery(sql, params);
+    });
+
+    // If sanitizeForBaseRedirect fails, PostgreSQL must remain untouched at host-b.
+    sanitizeForBaseRedirect.mockRejectedValueOnce(new Error('data db busy'));
+    await expect(
+      updatePluginConfigDurable(
+        loaderB.getPlugin('redirect-stale')!,
+        { baseUrl: 'https://host-a.example' },
+        { mustPersist: true },
+      ),
+    ).rejects.toThrow(PluginInstanceSanitizationError);
+    expect((JSON.parse(pg.registryRows.get('redirect-stale')!.entryJson) as PluginRegistryEntry).config.baseUrl).toBe(
+      'https://host-b.example',
+    );
+    expect(sanitizeOrder).toEqual([]);
+
+    // Once sanitizeForBaseRedirect succeeds, it runs BEFORE the UPDATE and commits host-a cleanly.
+    await updatePluginConfigDurable(
+      loaderB.getPlugin('redirect-stale')!,
+      { baseUrl: 'https://host-a.example' },
+      { mustPersist: true },
+    );
+    expect(sanitizeForBaseRedirect).toHaveBeenCalledTimes(2);
+    expect(sanitizeOrder).toEqual(['sanitize:https://host-b.example->https://host-a.example', 'update']);
+    expect((JSON.parse(pg.registryRows.get('redirect-stale')!.entryJson) as PluginRegistryEntry).config.baseUrl).toBe(
+      'https://host-a.example',
+    );
+
+    await loaderA.onModuleDestroy();
+    await loaderB.onModuleDestroy();
+    storageA.onModuleDestroy();
+    storageB.onModuleDestroy();
+  });
+
+  it('does not trigger phantom sanitizeForBaseRedirect on PostgreSQL when a stale replica submits a non-redirecting update matching live PG host', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const dir = path.join(dataDir, 'plugins', 'no-phantom-redirect');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({
+        id: 'no-phantom-redirect',
+        name: 'No Phantom Redirect',
+        version: '1.0.0',
+        type: PluginType.EXTENSION,
+        main: 'index.js',
+        permissions: ['net:fetch'],
+        net: { allow: [], allowConfigHosts: ['baseUrl'] },
+        configSchema: {
+          type: 'object',
+          properties: {
+            baseUrl: { type: 'string', title: 'Base URL' },
+            retries: { type: 'number', title: 'Retries' },
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = class {};');
+
+    pg.registryRows.set('no-phantom-redirect', {
+      pluginId: 'no-phantom-redirect',
+      entryJson: JSON.stringify(
+        makeEntry('no-phantom-redirect', {
+          config: { baseUrl: 'https://host-a.example', retries: 1 },
+        }),
+      ),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const sanitizeForBaseRedirect = jest.fn(() => Promise.resolve());
+    const makeModuleRef = () =>
+      ({
+        get: (token: unknown) => (token === PLUGIN_INSTANCE_PORT ? { sanitizeForBaseRedirect } : undefined),
+      }) as unknown as ModuleRef;
+
+    const storageA = new PluginStorageService(cfg, pg.dataSource);
+    const storageB = new PluginStorageService(cfg, pg.dataSource);
+    const loaderA = new PluginLoaderService(cfg, new HookManager(), storageA, makeModuleRef());
+    const loaderB = new PluginLoaderService(cfg, new HookManager(), storageB, makeModuleRef());
+    await loaderA.onModuleInit();
+    await loaderB.onModuleInit();
+    await storageA.flushRegistryWrites();
+    await storageB.flushRegistryWrites();
+
+    // Replica A already redirected PostgreSQL to host-b; Replica B still caches host-a locally.
+    await updatePluginConfigDurable(
+      loaderA.getPlugin('no-phantom-redirect')!,
+      { baseUrl: 'https://host-b.example', retries: 1 },
+      { mustPersist: true },
+    );
+    sanitizeForBaseRedirect.mockClear();
+
+    // Replica B submits a non-redirecting update with host-b (matches live PG): must NOT call sanitizeForBaseRedirect.
+    await updatePluginConfigDurable(
+      loaderB.getPlugin('no-phantom-redirect')!,
+      { baseUrl: 'https://host-b.example', retries: 3 },
+      { mustPersist: true },
+    );
+    expect(sanitizeForBaseRedirect).not.toHaveBeenCalled();
+    const persisted = JSON.parse(pg.registryRows.get('no-phantom-redirect')!.entryJson) as PluginRegistryEntry;
+    expect(persisted.config).toEqual({ baseUrl: 'https://host-b.example', retries: 3 });
+    expect(loaderB.getPlugin('no-phantom-redirect')?.config).toEqual({ baseUrl: 'https://host-b.example', retries: 3 });
+
+    await loaderA.onModuleDestroy();
+    await loaderB.onModuleDestroy();
+    storageA.onModuleDestroy();
+    storageB.onModuleDestroy();
+  });
+
+  it('preserves a rotated or cleared PostgreSQL secret when a stale replica submits a redacted PluginsService.updateConfig PUT', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const dir = path.join(dataDir, 'plugins', 'secret-stale');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({
+        id: 'secret-stale',
+        name: 'Secret Stale',
+        version: '1.0.0',
+        type: PluginType.EXTENSION,
+        main: 'index.js',
+        permissions: [],
+        configSchema: {
+          type: 'object',
+          properties: {
+            apiKey: { type: 'string', title: 'API Key', secret: true },
+            retries: { type: 'number', title: 'Retries' },
+          },
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = class {};');
+
+    pg.registryRows.set('secret-stale', {
+      pluginId: 'secret-stale',
+      entryJson: JSON.stringify(
+        makeEntry('secret-stale', {
+          config: { apiKey: 'OLD-SECRET', retries: 1 },
+        }),
+      ),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const storageA = new PluginStorageService(cfg, pg.dataSource);
+    const storageB = new PluginStorageService(cfg, pg.dataSource);
+    const loaderA = new PluginLoaderService(cfg, new HookManager(), storageA, {} as unknown as ModuleRef);
+    const loaderB = new PluginLoaderService(cfg, new HookManager(), storageB, {} as unknown as ModuleRef);
+    await loaderA.onModuleInit();
+    await loaderB.onModuleInit();
+    await storageA.flushRegistryWrites();
+    await storageB.flushRegistryWrites();
+
+    const serviceA = new PluginsService(loaderA, cfg);
+    const serviceB = new PluginsService(loaderB, cfg);
+
+    // Case 1: Replica A rotates apiKey; stale Replica B sends a redacted PUT changing retries.
+    await serviceA.updateConfig('secret-stale', { apiKey: 'ROTATED-SECRET', retries: 1 });
+    await serviceB.updateConfig('secret-stale', { apiKey: '***', retries: 5 });
+
+    const afterRotate = JSON.parse(pg.registryRows.get('secret-stale')!.entryJson) as PluginRegistryEntry;
+    expect(afterRotate.config).toEqual({ apiKey: 'ROTATED-SECRET', retries: 5 });
+    expect(loaderB.getPlugin('secret-stale')?.config).toEqual({ apiKey: 'ROTATED-SECRET', retries: 5 });
+
+    // Case 2: Replica A clears apiKey (null clears a secret); stale Replica B (still cached as ROTATED-SECRET) sends a redacted PUT.
+    await serviceA.updateConfig('secret-stale', { apiKey: null, retries: 5 });
+    await serviceB.updateConfig('secret-stale', { apiKey: '***', retries: 9 });
+
+    const afterClear = JSON.parse(pg.registryRows.get('secret-stale')!.entryJson) as PluginRegistryEntry;
+    expect(afterClear.config.apiKey).toBeNull();
+    expect(afterClear.config.retries).toBe(9);
+    expect(loaderB.getPlugin('secret-stale')?.config.apiKey).toBeNull();
+
+    await loaderA.onModuleDestroy();
+    await loaderB.onModuleDestroy();
+    storageA.onModuleDestroy();
+    storageB.onModuleDestroy();
+  });
+
+  it('propagates builtInBase on PostgreSQL so null-revert strips secrets and explicit apiKey null deletes secrets', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const manifest = {
+      id: 'builtin-host-secret',
+      name: 'Built-in Host Secret',
+      version: '1.0.0',
+      type: PluginType.EXTENSION,
+      main: 'index.js',
+      permissions: [],
+      sessionScoped: true,
+      net: { allowConfigHosts: ['baseUrl'] },
+      configSchema: {
+        type: 'object' as const,
+        properties: {
+          baseUrl: { type: 'string' as const, title: 'Base URL' },
+          apiKey: { type: 'string' as const, title: 'API Key', secret: true },
+        },
+      },
+    };
+
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    const loader = new PluginLoaderService(cfg, new HookManager(), storage, {} as unknown as ModuleRef);
+    await storage.onModuleInit();
+    loader.registerBuiltInPlugin(manifest, {}, { baseUrl: 'https://env.example' });
+    await storage.flushRegistryWrites();
+
+    const service = new PluginsService(loader, cfg);
+
+    // Part 1: save custom host + secret, then revert baseUrl to built-in default via null while echoing '***'.
+    await service.updateConfig('builtin-host-secret', {
+      baseUrl: 'https://custom.example',
+      apiKey: 'CUSTOM-SECRET',
+    });
+    expect(loader.getPlugin('builtin-host-secret')?.config).toEqual({
+      baseUrl: 'https://custom.example',
+      apiKey: 'CUSTOM-SECRET',
+    });
+
+    await service.updateConfig('builtin-host-secret', {
+      baseUrl: null,
+      apiKey: '***',
+    });
+    const afterRevert = JSON.parse(pg.registryRows.get('builtin-host-secret')!.entryJson) as PluginRegistryEntry;
+    expect(afterRevert.config).toEqual({});
+    expect(loader.getPlugin('builtin-host-secret')?.config).toEqual({ baseUrl: 'https://env.example' });
+
+    // Part 2: save secret inheriting built-in baseUrl, then explicitly clear it with apiKey: null while echoing baseUrl.
+    await service.updateConfig('builtin-host-secret', { apiKey: 'ENV-HOST-SECRET' });
+    expect(loader.getPlugin('builtin-host-secret')?.config).toEqual({
+      baseUrl: 'https://env.example',
+      apiKey: 'ENV-HOST-SECRET',
+    });
+
+    await service.updateConfig('builtin-host-secret', {
+      baseUrl: 'https://env.example',
+      apiKey: null,
+    });
+    const afterExplicitClear = JSON.parse(pg.registryRows.get('builtin-host-secret')!.entryJson) as PluginRegistryEntry;
+    expect(afterExplicitClear.config.apiKey).toBeUndefined();
+    expect(loader.getPlugin('builtin-host-secret')?.config.apiKey).toBeUndefined();
+
+    await loader.onModuleDestroy();
+    storage.onModuleDestroy();
+  });
+
+  it('does not resurrect stripped per-session secrets when a stale replica saves session config after a cross-replica base host redirect', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const manifest = {
+      id: 'ha-sess-redirect',
+      name: 'HA Session Redirect',
+      version: '1.0.0',
+      type: PluginType.EXTENSION,
+      main: 'index.js',
+      permissions: [],
+      sessionScoped: true,
+      net: { allowConfigHosts: ['baseUrl'] },
+      configSchema: {
+        type: 'object' as const,
+        properties: {
+          baseUrl: { type: 'string' as const, title: 'Base URL' },
+          apiKey: { type: 'string' as const, title: 'API Key', secret: true },
+          model: { type: 'string' as const, title: 'Model' },
+        },
+      },
+    };
+
+    const storageA = new PluginStorageService(cfg, pg.dataSource);
+    const storageB = new PluginStorageService(cfg, pg.dataSource);
+    const loaderA = new PluginLoaderService(cfg, new HookManager(), storageA, {} as unknown as ModuleRef);
+    const loaderB = new PluginLoaderService(cfg, new HookManager(), storageB, {} as unknown as ModuleRef);
+
+    await storageA.onModuleInit();
+    loaderA.registerBuiltInPlugin(manifest, {});
+    await storageA.flushRegistryWrites();
+
+    const serviceA = new PluginsService(loaderA, cfg);
+    const serviceB = new PluginsService(loaderB, cfg);
+
+    await serviceA.updateConfig('ha-sess-redirect', { baseUrl: 'https://host-a.example' });
+    await serviceA.updateSessionConfig('ha-sess-redirect', 'sess-1', { apiKey: 'SESS-SECRET', model: 'v1' });
+
+    // Replica B boots and sees host-a + sess-1 secret.
+    await storageB.onModuleInit();
+    loaderB.registerBuiltInPlugin(manifest, {});
+    await storageB.flushRegistryWrites();
+    expect(loaderB.getPlugin('ha-sess-redirect')?.sessionConfig).toEqual({
+      'sess-1': { apiKey: 'SESS-SECRET', model: 'v1' },
+    });
+
+    // Replica A redirects base host to host-b (stripping inherited sess-1 secret in PostgreSQL).
+    await serviceA.updateConfig('ha-sess-redirect', { baseUrl: 'https://host-b.example' });
+    const afterRedirect = JSON.parse(pg.registryRows.get('ha-sess-redirect')!.entryJson) as PluginRegistryEntry;
+    expect(afterRedirect.sessionConfig).toEqual({ 'sess-1': { model: 'v1' } });
+
+    // Stale Replica B (without reloading) saves sess-1 with masked apiKey: '***' and updated model: 'v2'.
+    await serviceB.updateSessionConfig('ha-sess-redirect', 'sess-1', { apiKey: '***', model: 'v2' });
+
+    const persisted = JSON.parse(pg.registryRows.get('ha-sess-redirect')!.entryJson) as PluginRegistryEntry;
+    expect(persisted.config).toEqual({ baseUrl: 'https://host-b.example' });
+    expect(persisted.sessionConfig).toEqual({ 'sess-1': { model: 'v2' } });
+    expect(loaderB.getPlugin('ha-sess-redirect')?.config).toEqual({ baseUrl: 'https://host-b.example' });
+    expect(loaderB.getPlugin('ha-sess-redirect')?.sessionConfig).toEqual({ 'sess-1': { model: 'v2' } });
+
+    await loaderA.onModuleDestroy();
+    await loaderB.onModuleDestroy();
+    storageA.onModuleDestroy();
+    storageB.onModuleDestroy();
+  });
+
+  it('imports a legacy registry.json entry with malformed updatedAt and continues importing subsequent entries', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const baseQuery = pg.dataSource.query.bind(pg.dataSource);
+    pg.dataSource.query = jest.fn((sql: string, params?: unknown[]) => {
+      if (sql.includes('INSERT INTO "plugin_registry"') && params) {
+        const updatedAt = params[2];
+        if (!(updatedAt instanceof Date) || Number.isNaN(updatedAt.getTime())) {
+          return Promise.reject(new Error('invalid input syntax for type timestamp'));
+        }
+      }
+      return baseQuery(sql, params);
+    }) as DataSource['query'];
+
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const registryPath = path.join(dataDir, 'plugins', 'registry.json');
+    fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+    fs.writeFileSync(
+      registryPath,
+      JSON.stringify([
+        { ...makeEntry('malformed-date'), updatedAt: 'not-a-valid-date' },
+        { ...makeEntry('after-malformed'), updatedAt: '2026-01-02T00:00:00.000Z' },
+      ]),
+    );
+
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    await storage.onModuleInit();
+
+    expect(pg.registryRows.has('malformed-date')).toBe(true);
+    expect(pg.registryRows.has('after-malformed')).toBe(true);
+    const first = storage.getPluginEntry('malformed-date');
+    const second = storage.getPluginEntry('after-malformed');
+    expect(first).toBeDefined();
+    expect(first?.updatedAt instanceof Date && !Number.isNaN(first.updatedAt.getTime())).toBe(true);
+    expect(second).toBeDefined();
+    expect(second?.updatedAt).toEqual(new Date('2026-01-02T00:00:00.000Z'));
+
+    storage.onModuleDestroy();
+  });
+
+  it('rethrows callback errors verbatim from patchPluginConfigDurable and patchPluginSessionConfigEntryDurable without logging or re-running fallback', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    pg.registryRows.set('cb-err', {
+      pluginId: 'cb-err',
+      entryJson: JSON.stringify(
+        makeEntry('cb-err', {
+          config: { baseUrl: 'https://a.example', apiKey: 'SECRET' },
+          sessionConfig: { 'sess-1': { apiKey: 'SESS-SECRET' } },
+        }),
+      ),
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    await storage.onModuleInit();
+
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      for (const mustPersist of [true, false]) {
+        const configErr = new BadRequestException('Invalid secret field');
+        const configCb = jest.fn(() => {
+          throw configErr;
+        });
+        await expect(storage.patchPluginConfigDurable('cb-err', configCb, { mustPersist })).rejects.toBe(configErr);
+        expect(configCb).toHaveBeenCalledTimes(1);
+
+        const sessionErr = new BadRequestException('Invalid session secret field');
+        const sessionCb = jest.fn(() => {
+          throw sessionErr;
+        });
+        await expect(
+          storage.patchPluginSessionConfigEntryDurable('cb-err', 'sess-1', sessionCb, { mustPersist }),
+        ).rejects.toBe(sessionErr);
+        expect(sessionCb).toHaveBeenCalledTimes(1);
+      }
+
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ action: 'registry_save_failed' }),
+      );
+      expect(storage.getPluginEntry('cb-err')?.config).toEqual({ baseUrl: 'https://a.example', apiKey: 'SECRET' });
+      expect(storage.getPluginEntry('cb-err')?.sessionConfig).toEqual({ 'sess-1': { apiKey: 'SESS-SECRET' } });
+    } finally {
+      errorSpy.mockRestore();
+      storage.onModuleDestroy();
+    }
+  });
+
+  it('does not wipe in-memory sessionConfig when setPluginSessionConfigDurable returns undefined without running the callback', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const manifest = {
+      id: 'missing-row-guard',
+      name: 'Missing Row Guard',
+      version: '1.0.0',
+      type: PluginType.EXTENSION,
+      main: 'index.js',
+      permissions: [],
+      sessionScoped: true,
+      configSchema: {
+        type: 'object' as const,
+        properties: {
+          model: { type: 'string' as const, title: 'Model' },
+        },
+      },
+    };
+
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    const loader = new PluginLoaderService(cfg, new HookManager(), storage, {} as unknown as ModuleRef);
+    await storage.onModuleInit();
+    loader.registerBuiltInPlugin(manifest, {});
+    await storage.flushRegistryWrites();
+
+    await loader.setPluginSessionConfigDurable('missing-row-guard', 'sess-1', { model: 'v1' }, { mustPersist: true });
+    expect(loader.getPlugin('missing-row-guard')?.sessionConfig).toEqual({ 'sess-1': { model: 'v1' } });
+
+    // Remove the row from PostgreSQL so best-effort patchPluginSessionConfigEntryDurable returns undefined without calling the callback.
+    pg.registryRows.delete('missing-row-guard');
+    await loader.setPluginSessionConfigDurable('missing-row-guard', 'sess-1', { model: 'v2' }, { mustPersist: false });
+
+    expect(loader.getPlugin('missing-row-guard')?.sessionConfig).toEqual({ 'sess-1': { model: 'v1' } });
+
+    await loader.onModuleDestroy();
+    storage.onModuleDestroy();
+  });
+
+  it('skips legacy registry.json entries containing NUL characters while importing valid entries into PostgreSQL', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const registryPath = path.join(dataDir, 'plugins', 'registry.json');
+    fs.mkdirSync(path.dirname(registryPath), { recursive: true });
+    fs.writeFileSync(
+      registryPath,
+      JSON.stringify([
+        makeEntry('nul-name', { name: 'Bad\u0000Plugin' }),
+        makeEntry('nul-cfg', { config: { token: 'sec\u0000ret' } }),
+        makeEntry('clean-after-nul', { name: 'Clean Plugin' }),
+      ]),
+    );
+
+    const warnSpy = jest.spyOn(LoggerService.prototype, 'warn').mockImplementation(() => undefined);
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    try {
+      await storage.onModuleInit();
+
+      expect(pg.registryRows.has('nul-name')).toBe(false);
+      expect(pg.registryRows.has('nul-cfg')).toBe(false);
+      expect(pg.registryRows.has('clean-after-nul')).toBe(true);
+      expect(storage.getPluginEntry('nul-name')).toBeUndefined();
+      expect(storage.getPluginEntry('nul-cfg')).toBeUndefined();
+      expect(storage.getPluginEntry('clean-after-nul')?.name).toBe('Clean Plugin');
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('NUL'),
+        expect.objectContaining({ action: 'registry_postgres_import_skipped_nul' }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+      storage.onModuleDestroy();
+    }
+  });
+
+  it('rejects ensurePluginEntryDurable when manifest or seeded config contains NUL characters without writing to PostgreSQL', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    try {
+      await storage.onModuleInit();
+
+      await expect(
+        storage.ensurePluginEntryDurable(
+          { id: 'bad-manifest-nul', type: PluginType.EXTENSION, name: 'Bad\u0000Name', version: '1.0.0' },
+          false,
+          stored => stored,
+        ),
+      ).rejects.toBeInstanceOf(PluginRegistryWriteError);
+      expect(pg.registryRows.has('bad-manifest-nul')).toBe(false);
+      expect(storage.getPluginEntry('bad-manifest-nul')).toBeUndefined();
+
+      await expect(
+        storage.ensurePluginEntryDurable(
+          { id: 'bad-seed-nul', type: PluginType.EXTENSION, name: 'Clean Name', version: '1.0.0' },
+          false,
+          () => ({ endpoint: 'https://a.example/\u0000' }),
+        ),
+      ).rejects.toBeInstanceOf(PluginRegistryWriteError);
+      expect(pg.registryRows.has('bad-seed-nul')).toBe(false);
+      expect(storage.getPluginEntry('bad-seed-nul')).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+      storage.onModuleDestroy();
+    }
+  });
+
+  it('refuses setPluginEntry containing NUL characters on PostgreSQL before mutating in-memory registry', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    try {
+      await storage.onModuleInit();
+
+      // Seed a valid entry first so we verify an existing clean entry is not overwritten either.
+      storage.setPluginEntry(makeEntry('clean-existing', { name: 'Clean Existing', config: { token: 'ok' } }));
+      await storage.flushRegistryWrites();
+      const queriesBefore = pg.query.mock.calls.length;
+
+      // Attempt to insert a brand-new NUL entry and overwrite the existing clean entry with NUL.
+      storage.setPluginEntry(makeEntry('new-nul-entry', { name: 'Bad\u0000Name' }));
+      storage.setPluginEntry(makeEntry('clean-existing', { config: { token: 'bad\u0000token' } }));
+      await storage.flushRegistryWrites();
+
+      expect(storage.getPluginEntry('new-nul-entry')).toBeUndefined();
+      expect(pg.registryRows.has('new-nul-entry')).toBe(false);
+      expect(storage.getPluginEntry('clean-existing')?.config).toEqual({ token: 'ok' });
+      expect(pg.query.mock.calls.length).toBe(queriesBefore);
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Failed to save plugin registry row to PostgreSQL',
+        'Plugin registry entry must not contain NUL characters',
+        expect.objectContaining({ action: 'registry_save_failed' }),
+      );
+    } finally {
+      errorSpy.mockRestore();
+      storage.onModuleDestroy();
+    }
+  });
+
+  it('does not mutate in-memory registry on NUL rejection across best-effort PostgreSQL patch methods and rethrows when mustPersist is true', async () => {
+    const pg = createFakePostgresMainDataSource();
+    const cfg = {
+      get: (key: string) =>
+        key === 'dataDir' ? dataDir : key === 'plugins.dir' ? path.join(dataDir, 'plugins') : undefined,
+    } as unknown as ConfigService;
+
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    const storage = new PluginStorageService(cfg, pg.dataSource);
+    try {
+      await storage.onModuleInit();
+
+      const initialConfig = { token: 'clean' };
+      const initialSessions = ['sess-1'];
+      const initialSessionConfig = { 'sess-1': { note: 'ok' } };
+      storage.setPluginEntry(
+        makeEntry('nul-patch-target', {
+          name: 'NUL Patch Target',
+          config: { ...initialConfig },
+          activeSessions: [...initialSessions],
+          sessionConfig: { 'sess-1': { ...initialSessionConfig['sess-1'] } },
+        }),
+      );
+      await storage.flushRegistryWrites();
+
+      // 1. enqueueBestEffortPostgresPatch (setPluginConfig without mustPersist)
+      storage.setPluginConfig('nul-patch-target', { token: 'bad\u0000best-effort' });
+      await storage.flushRegistryWrites();
+      expect(storage.getPluginEntry('nul-patch-target')?.config).toEqual(initialConfig);
+
+      // 2. commitEntryChangeDurable (setPluginConfigDurable)
+      await storage.setPluginConfigDurable('nul-patch-target', { token: 'bad\u0000durable' }, { mustPersist: false });
+      expect(storage.getPluginEntry('nul-patch-target')?.config).toEqual(initialConfig);
+      await expect(
+        storage.setPluginConfigDurable('nul-patch-target', { token: 'bad\u0000durable' }, { mustPersist: true }),
+      ).rejects.toThrow(PluginRegistryWriteError);
+      expect(storage.getPluginEntry('nul-patch-target')?.config).toEqual(initialConfig);
+
+      // 3. patchPluginConfigDurable
+      const patchRes = await storage.patchPluginConfigDurable(
+        'nul-patch-target',
+        () => ({ config: { token: 'bad\u0000patch' } }),
+        { mustPersist: false },
+      );
+      expect(patchRes).toBeUndefined();
+      expect(storage.getPluginEntry('nul-patch-target')?.config).toEqual(initialConfig);
+      await expect(
+        storage.patchPluginConfigDurable('nul-patch-target', () => ({ config: { token: 'bad\u0000patch' } }), {
+          mustPersist: true,
+        }),
+      ).rejects.toThrow(PluginRegistryWriteError);
+      expect(storage.getPluginEntry('nul-patch-target')?.config).toEqual(initialConfig);
+
+      // 4. updatePluginSessionsDurable
+      const sessionsRes = await storage.updatePluginSessionsDurable(
+        'nul-patch-target',
+        { add: ['sess\u0000bad'] },
+        { mustPersist: false },
+      );
+      expect(sessionsRes).toBeUndefined();
+      expect(storage.getPluginEntry('nul-patch-target')?.activeSessions).toEqual(initialSessions);
+      await expect(
+        storage.updatePluginSessionsDurable('nul-patch-target', { add: ['sess\u0000bad'] }, { mustPersist: true }),
+      ).rejects.toThrow(PluginRegistryWriteError);
+      expect(storage.getPluginEntry('nul-patch-target')?.activeSessions).toEqual(initialSessions);
+
+      // 5. updatePluginSessionConfigEntryDurable
+      const sessCfgRes = await storage.updatePluginSessionConfigEntryDurable(
+        'nul-patch-target',
+        'sess-1',
+        { note: 'bad\u0000val' },
+        { mustPersist: false },
+      );
+      expect(sessCfgRes).toBeUndefined();
+      expect(storage.getPluginEntry('nul-patch-target')?.sessionConfig).toEqual(initialSessionConfig);
+      await expect(
+        storage.updatePluginSessionConfigEntryDurable(
+          'nul-patch-target',
+          'sess-1',
+          { note: 'bad\u0000val' },
+          { mustPersist: true },
+        ),
+      ).rejects.toThrow(PluginRegistryWriteError);
+      expect(storage.getPluginEntry('nul-patch-target')?.sessionConfig).toEqual(initialSessionConfig);
+
+      // 6. patchPluginSessionConfigEntryDurable
+      const patchSessCfgRes = await storage.patchPluginSessionConfigEntryDurable(
+        'nul-patch-target',
+        'sess-1',
+        () => ({ note: 'bad\u0000patched' }),
+        { mustPersist: false },
+      );
+      expect(patchSessCfgRes).toBeUndefined();
+      expect(storage.getPluginEntry('nul-patch-target')?.sessionConfig).toEqual(initialSessionConfig);
+      await expect(
+        storage.patchPluginSessionConfigEntryDurable(
+          'nul-patch-target',
+          'sess-1',
+          () => ({ note: 'bad\u0000patched' }),
+          {
+            mustPersist: true,
+          },
+        ),
+      ).rejects.toThrow(PluginRegistryWriteError);
+      expect(storage.getPluginEntry('nul-patch-target')?.sessionConfig).toEqual(initialSessionConfig);
+    } finally {
+      errorSpy.mockRestore();
+      storage.onModuleDestroy();
+    }
+  });
+
+  it('treats PostgreSQL jsonb-reordered config keys as unchanged in syncFromRegistry and setPluginSessionConfigDurable', async () => {
+    const { pg, cache, storage, loader } = createHarness();
+    await storage.onModuleInit();
+    await loader.onModuleInit();
+
+    const onConfigChange = jest.fn();
+    loader.registerBuiltInPlugin(
+      {
+        id: 'key-order-plugin',
+        name: 'Key Order Plugin',
+        version: '1.0.0',
+        type: PluginType.EXTENSION,
+        main: 'index.js',
+      },
+      { onConfigChange },
+      { alpha: 'a', nested: { first: 1, second: 2 }, beta: 'b' },
+    );
+    await storage.flushRegistryWrites();
+    await loader.enablePlugin('key-order-plugin');
+    expect(onConfigChange).not.toHaveBeenCalled();
+
+    // Simulate PostgreSQL jsonb returning the exact same config with reordered top-level and nested keys.
+    const existingRow = JSON.parse(pg.registryRows.get('key-order-plugin')!.entryJson) as PluginRegistryEntry;
+    const reorderedEntry: PluginRegistryEntry = {
+      ...existingRow,
+      config: { beta: 'b', nested: { second: 2, first: 1 }, alpha: 'a' },
+    };
+    pg.registryRows.set('key-order-plugin', {
+      pluginId: 'key-order-plugin',
+      entryJson: JSON.stringify(reorderedEntry),
+      updatedAt: new Date(),
+    });
+
+    // 1. syncFromRegistry must not emit spurious onConfigChange.
+    cache.emitMessage(
+      PLUGIN_REGISTRY_INVALIDATION_CHANNEL,
+      JSON.stringify({ origin: 'remote-peer', pluginId: 'key-order-plugin' }),
+    );
+    await storage.flushRegistryWrites();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(onConfigChange).not.toHaveBeenCalled();
+
+    // 2. setPluginSessionConfigDurable returning reordered base config must not emit spurious onConfigChange.
+    await loader.setPluginSessionConfigDurable('key-order-plugin', 'sess-1', { inboxId: 7 });
+    expect(onConfigChange).not.toHaveBeenCalled();
+
+    // 3. A real value change still emits onConfigChange.
+    pg.registryRows.set('key-order-plugin', {
+      pluginId: 'key-order-plugin',
+      entryJson: JSON.stringify({
+        ...reorderedEntry,
+        config: { beta: 'b-changed', nested: { second: 2, first: 1 }, alpha: 'a' },
+      }),
+      updatedAt: new Date(),
+    });
+    cache.emitMessage(
+      PLUGIN_REGISTRY_INVALIDATION_CHANNEL,
+      JSON.stringify({ origin: 'remote-peer', pluginId: 'key-order-plugin' }),
+    );
+    await storage.flushRegistryWrites();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(onConfigChange).toHaveBeenCalledTimes(1);
+
+    await loader.onModuleDestroy();
+    storage.onModuleDestroy();
   });
 });

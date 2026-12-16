@@ -1,8 +1,8 @@
 import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, UpdateDateColumn } from 'typeorm';
 import { DateTransformer } from '../../../common/transformers/date.transformer';
-import { NulFreeTransformer } from '../../../common/transformers/nul-free.transformer';
 import { jsonColumnType, dateColumnType } from '../../../common/utils/column-types';
 import type { AccountRestriction } from '../../../engine/interfaces/whatsapp-engine.interface';
+import { SESSION_PUSH_NAME_MAX_LENGTH, SessionPushNameTransformer } from '../push-name.util';
 
 export enum SessionStatus {
   CREATED = 'created',
@@ -47,7 +47,12 @@ export class Session {
   @Column({ type: 'varchar', length: 20, nullable: true })
   phone!: string | null;
 
-  @Column({ type: 'varchar', length: 100, nullable: true, transformer: NulFreeTransformer })
+  @Column({
+    type: 'varchar',
+    length: SESSION_PUSH_NAME_MAX_LENGTH,
+    nullable: true,
+    transformer: SessionPushNameTransformer,
+  })
   pushName!: string | null;
 
   @Column({ type: jsonColumnType(), default: '{}' })
@@ -108,6 +113,23 @@ export class Session {
 
   @Column({ type: 'varchar', length: 36, nullable: true })
   workspaceId!: string | null;
+
+  /**
+   * Node that holds this session's persisted WhatsApp auth credentials on its local volume.
+   * Written when the session reaches READY and cleared on logout or terminal unlink. Peers whose
+   * volume lacks the credentials use this to refuse accidental QR hijacks and to route explicit
+   * start/delete requests to the pairing node.
+   */
+  @Column({ type: 'varchar', length: 190, nullable: true })
+  pairedNodeId!: string | null;
+
+  /**
+   * HTTP base URL (from NODE_URL) of `pairedNodeId`, stored alongside it so peers can forward
+   * explicit POST /start and DELETE requests for a stopped or unowned session to the node whose
+   * volume holds its credentials.
+   */
+  @Column({ type: 'varchar', length: 2048, nullable: true })
+  pairedNodeUrl!: string | null;
 
   @CreateDateColumn()
   createdAt!: Date;

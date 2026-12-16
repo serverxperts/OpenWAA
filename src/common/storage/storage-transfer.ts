@@ -10,7 +10,7 @@ import type { Response } from 'express';
 import { createLogger, LoggerService } from '../services/logger.service';
 import { positiveIntFromEnv } from '../utils/env-int';
 import { isSafeObjectStorageKey } from '../utils/path-safety';
-import { isReservedFallbackMarkerKey } from './storage-local-files';
+import { isReservedFallbackMarkerKey, isReservedTempFileKey } from './storage-local-files';
 
 /** Prefix for temporary tar-import staging directories under os.tmpdir(). */
 export const IMPORT_TMP_DIR_PREFIX = 'owa-tar-imp-';
@@ -431,9 +431,23 @@ export async function importFromStream(
         return;
       }
       // Only regular files are media. A directory or link entry carries no content, and writing it
-      // through putFile would store an empty file over any existing object with that key. Drain
-      // through the same byte caps so a crafted non-regular entry with a large declared size cannot
-      // bypass decompression-bomb limits.
+      // through putFile would store an empty file over any existing object with that key. In
+      // tar-stream, a directory header with a non-zero declared size yields a Source stream that
+      // never emits 'end', so handle directory entries explicitly before draining other non-regular
+      // entries through the byte caps.
+      if (header.type === 'directory') {
+        const declaredSize = header.size ?? 0;
+        stream.resume();
+        if (declaredSize > 0) {
+          fail(
+            new Error(`Invalid tar archive: directory entry "${header.name}" declares non-zero size (${declaredSize})`),
+          );
+          return;
+        }
+        logger.debug(`Skipped directory entry: ${header.name}`);
+        next();
+        return;
+      }
       if (header.type !== 'file' && header.type !== 'contiguous-file') {
         drainSkippedEntry(stream, header.name, () => {
           logger.debug(`Skipped ${header.type ?? 'unknown'} entry: ${header.name}`);
@@ -446,7 +460,7 @@ export async function importFromStream(
       const key = header.name.replace(/^(?:\.\/)+/, '');
       // Reject unsafe keys before creating a temp spill file so malicious entries cannot consume /tmp,
       // while still draining and accounting their bytes against per-entry and total import caps.
-      if (!isSafeObjectStorageKey(key) || isReservedFallbackMarkerKey(key)) {
+      if (!isSafeObjectStorageKey(key) || isReservedFallbackMarkerKey(key) || isReservedTempFileKey(key)) {
         drainSkippedEntry(stream, key, () => {
           failedCount++;
           logger.error(`Failed to import file: ${key}`, `Error: Refusing to store an unsafe storage key: ${key}`);

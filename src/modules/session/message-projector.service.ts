@@ -225,6 +225,7 @@ export class MessageProjector implements OnModuleDestroy {
       this.lidMappingStore ? phone => this.lidMappingStore!.findLidsForPhone(phone) : undefined,
       this.lidMappingStore ? () => this.lidMappingStore!.rowVetoes() : undefined,
       (sessionId, waMessageId) => this.recoveryPark.rowPending(sessionId, waMessageId),
+      this.ownership,
     );
 
     this.ackRevoke = new MessageAckRevokeProjector(
@@ -531,6 +532,7 @@ export class MessageProjector implements OnModuleDestroy {
     id: string,
     engine: IWhatsAppEngine,
     messages: IncomingMessage[],
+    canKeep?: () => boolean,
   ): Promise<IncomingMessage[]> {
     const isOwnedLive = (): boolean => this.engines.isLive(id, engine) && nodeOwnsSession(this.ownership, id);
     if (!isOwnedLive()) return [];
@@ -539,7 +541,7 @@ export class MessageProjector implements OnModuleDestroy {
     } catch (error) {
       // Kept rather than lost: no later sync sends these messages again.
       if (!isDatabaseUnavailable(error)) throw error;
-      if (!isOwnedLive()) return [];
+      if (!(canKeep ? canKeep() : isOwnedLive())) return [];
       this.recoveryPark.keepHistory(id, messages, error);
       return [];
     }
@@ -564,7 +566,7 @@ export class MessageProjector implements OnModuleDestroy {
   }
 
   /** Reaction apply, queued on the per-message mutation chain (see MessageMutationProjector). */
-  applyReactionQueued(id: string, event: ReactionEvent, stillLive?: () => boolean): void {
+  applyReactionQueued(id: string, event: ReactionEvent, stillLive?: () => boolean, canKeep?: () => boolean): void {
     const isLive = (): boolean => (stillLive ? stillLive() : true) && nodeOwnsSession(this.ownership, id);
     if (!isLive()) return;
     void this.turns.changeInFlight(
@@ -574,13 +576,13 @@ export class MessageProjector implements OnModuleDestroy {
       (needsRow, entry) => {
         if (!isLive()) return;
         if (entry && !needsRow) (entry.reactions ??= {})[event.senderId] = event.reaction ?? '';
-        this.mutationProjector.applyReactionQueued(id, event, needsRow, isLive);
+        this.mutationProjector.applyReactionQueued(id, event, needsRow, isLive, canKeep);
       },
     );
   }
 
   /** Edit apply, queued on the per-message mutation chain. */
-  applyMessageEditQueued(id: string, message: EditedMessage, stillLive?: () => boolean): void {
+  applyMessageEditQueued(id: string, message: EditedMessage, stillLive?: () => boolean, canKeep?: () => boolean): void {
     const isLive = (): boolean => (stillLive ? stillLive() : true) && nodeOwnsSession(this.ownership, id);
     if (!isLive()) return;
     const source = { kind: 'edit', chatId: message.chatId, fromMe: message.fromMe, author: message.author } as const;
@@ -591,7 +593,7 @@ export class MessageProjector implements OnModuleDestroy {
       // revoked one itself.
       if (entry && !needsRow && entry.revoked) return;
       if (entry && !needsRow) holdEdit(entry, message.body);
-      this.mutationProjector.applyMessageEditQueued(id, message, needsRow, isLive);
+      this.mutationProjector.applyMessageEditQueued(id, message, needsRow, isLive, canKeep);
     });
   }
 

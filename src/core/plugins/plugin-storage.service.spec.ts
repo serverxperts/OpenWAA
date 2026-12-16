@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
+import { LoggerService } from '../../common/services/logger.service';
 import { HookManager } from '../hooks';
 import { PluginLoaderService } from './plugin-loader.service';
 import { PluginStorageService } from './plugin-storage.service';
@@ -990,5 +991,157 @@ describe('PluginStorageService filesystem symlink containment', () => {
     expect(JSON.parse(fs.readFileSync(registryFile, 'utf8'))).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'escape-test' })]),
     );
+  });
+});
+
+describe('PluginStorageService pre-stringify size and binary guards', () => {
+  let dataDir: string;
+
+  beforeEach(() => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'owa-pluginguard-'));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const makeStorage = (maxBytes?: number) => {
+    const configService = {
+      get: (k: string) => (k === 'dataDir' ? dataDir : k === 'plugins.storageMaxBytes' ? maxBytes : undefined),
+    } as unknown as ConfigService;
+    return new PluginStorageService(configService).createPluginStorage('guard-plugin');
+  };
+
+  it('rejects a 20 MB Uint8Array in under 50 ms without blocking the event loop', async () => {
+    const storage = makeStorage();
+    const bigBytes = new Uint8Array(20_000_000);
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+    const start = performance.now();
+    await expect(storage.set('k', bigBytes)).rejects.toThrow(/binary|typed array|not supported/i);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(50);
+    expect(stringifySpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a 20M-element sparse array quickly with bounded stack memory and permits exact-quota custom toJSON items', async () => {
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const storage = makeStorage();
+      const sparse = new Array(20_000_000);
+      const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+      const start = performance.now();
+      await expect(storage.set('sparse', sparse)).rejects.toThrow(/storage quota exceeded/);
+      const elapsedMs = performance.now() - start;
+
+      expect(elapsedMs).toBeLessThan(500);
+      expect(stringifySpy).not.toHaveBeenCalled();
+      stringifySpy.mockRestore();
+
+      // Exact 3-byte boundary: [{ toJSON: () => 0 }] serializes to "[0]" (3 bytes).
+      const tight = makeStorage(3);
+      await expect(tight.set('exact', [{ toJSON: () => 0 }])).resolves.toBeUndefined();
+      expect(await tight.get('exact')).toEqual([0]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('rejects nested typed arrays, Buffer, ArrayBuffer, and DataView before JSON.stringify', async () => {
+    const storage = makeStorage();
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+    await expect(storage.set('nested', { buf: new Uint8Array(1024) })).rejects.toThrow(/binary|typed array/i);
+    await expect(storage.set('node-buf', Buffer.alloc(64))).rejects.toThrow(/binary|typed array/i);
+    await expect(storage.set('ab', new ArrayBuffer(64))).rejects.toThrow(/binary|typed array/i);
+    await expect(storage.set('dv', new DataView(new ArrayBuffer(64)))).rejects.toThrow(/binary|typed array/i);
+    expect(stringifySpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized strings and arrays before JSON.stringify and writes compact JSON for valid objects', async () => {
+    const storage = makeStorage(1024);
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+    await expect(storage.set('big-str', 'x'.repeat(2000))).rejects.toThrow(/storage quota exceeded/);
+    await expect(storage.set('big-arr', new Array(1000).fill(1))).rejects.toThrow(/storage quota exceeded/);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    stringifySpy.mockRestore();
+    await storage.set('compact', { a: 1, b: [2, 3] });
+    const dir = path.join(dataDir, 'plugins', 'guard-plugin');
+    const files = fs.readdirSync(dir).filter(f => f.startsWith('key-') && f.endsWith('.json'));
+    expect(files).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, files[0]), 'utf8')).toBe('{"a":1,"b":[2,3]}');
+  });
+
+  it('rejects undefined-key and nested array DAG bombs under default quota quickly without calling JSON.stringify', async () => {
+    const errorSpy = jest.spyOn(LoggerService.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const storage = makeStorage();
+      const stringifySpy = jest.spyOn(JSON, 'stringify');
+
+      const undefinedObj: Record<string, unknown> = {};
+      for (let i = 0; i < 1000; i++) undefinedObj[`k${i}`] = undefined;
+      const undefinedBomb = new Array(55_000).fill(undefinedObj);
+
+      let arrDag: unknown[] = [1];
+      for (let i = 0; i < 25; i++) arrDag = [arrDag, arrDag];
+
+      const start = performance.now();
+      await expect(storage.set('undef-bomb', undefinedBomb)).rejects.toThrow(/storage quota exceeded/);
+      await expect(storage.set('arr-dag', arrDag)).rejects.toThrow(/storage quota exceeded/);
+      expect(performance.now() - start).toBeLessThan(2000);
+      expect(stringifySpy).not.toHaveBeenCalled();
+
+      // storage.list rejects non-string prefixes without coercing them via startsWith.
+      let prefixDag: unknown[] = ['a'];
+      for (let i = 0; i < 29; i++) prefixDag = [prefixDag, prefixDag];
+      const prefixStart = performance.now();
+      await expect(storage.list(prefixDag as unknown as string)).rejects.toThrow(/prefix must be a string/i);
+      expect(performance.now() - prefixStart).toBeLessThan(2000);
+
+      // A single flat object with >200,000 undefined-valued keys also fails fast without calling JSON.stringify.
+      const flatUndefinedObj: Record<string, unknown> = {};
+      for (let i = 0; i < 210_000; i++) flatUndefinedObj[`u${i}`] = undefined;
+      const flatStart = performance.now();
+      await expect(storage.set('flat-undef', flatUndefinedObj)).rejects.toThrow(/storage quota exceeded/);
+      expect(performance.now() - flatStart).toBeLessThan(2000);
+      expect(stringifySpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('permits a valid ~1.4 MiB JSON dataset with more than 200,000 real keys and objects under default 50 MiB quota', async () => {
+    const storage = makeStorage();
+    // 55,000 objects * 4 real keys = 220,000 real keys + 55,000 objects (~1.4 MiB compact JSON).
+    const rows = Array.from({ length: 55_000 }, (_, i) => ({ a: i, b: 1, c: 'x', d: true }));
+    await expect(storage.set('many-real-keys', rows)).resolves.toBeUndefined();
+
+    const loaded = await storage.get<typeof rows>('many-real-keys');
+    expect(loaded).toHaveLength(55_000);
+    expect(loaded?.[0]).toEqual({ a: 0, b: 1, c: 'x', d: true });
+    expect(loaded?.[54_999]).toEqual({ a: 54_999, b: 1, c: 'x', d: true });
+  });
+
+  it('estimates boxed primitives like JSON.stringify without per-character key traversal', async () => {
+    const storage = makeStorage(16);
+    // "hello" is 7 bytes in JSON; iterating index keys '0'..'4' would falsely estimate 39 bytes and reject under a 16-byte quota.
+    await expect(storage.set('boxed-str', new String('hello'))).resolves.toBeUndefined();
+    expect(await storage.get('boxed-str')).toBe('hello');
+    await expect(storage.set('boxed-num', new Number(42))).resolves.toBeUndefined();
+    expect(await storage.get('boxed-num')).toBe(42);
+    await expect(storage.set('boxed-bool', new Boolean(false))).resolves.toBeUndefined();
+    expect(await storage.get('boxed-bool')).toBe(false);
+
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+    const start = performance.now();
+    await expect(storage.set('boxed-big', new String('x'.repeat(2_000_000)))).rejects.toThrow(/storage quota exceeded/);
+    expect(performance.now() - start).toBeLessThan(500);
+    await expect(storage.set('boxed-bigint', Object(1n))).rejects.toThrow(/BigInt/i);
+    expect(stringifySpy).not.toHaveBeenCalled();
   });
 });

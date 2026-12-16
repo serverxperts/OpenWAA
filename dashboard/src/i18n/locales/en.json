@@ -144,8 +144,8 @@
     "privateContactSubtitle": "Private contact",
     "deleteConfirm": "Delete this message for everyone?",
     "promptButtons": "Message choices",
-    "messageDeleted": "ðŸš« This message was deleted",
-    "messageMasked": "ðŸ”’ Masked by WhatsApp for linked devices â€” check your primary phone",
+    "messageDeleted": "🚫 This message was deleted",
+    "messageMasked": "🔒 Masked by WhatsApp for linked devices — check your primary phone",
     "kind": {
       "group": "Group",
       "channel": "Channel",
@@ -189,7 +189,12 @@
       "post": "Post",
       "posted": "Status posted",
       "postFailed": "Could not post the status",
-      "imageFile": "Status image"
+      "imageFile": "Status image",
+      "manualRecipientPlaceholder": "Phone number or JID (e.g. +628123456789)",
+      "manualRecipientsEmpty": "Add at least one phone number or JID.",
+      "invalidRecipient": "Enter a valid phone number with country code or WhatsApp ID (@c.us, @s.whatsapp.net, or @lid).",
+      "addRecipient": "Add",
+      "removeRecipient": "Remove {{recipient}}"
     },
     "channels": {
       "notSupported": "Channels are not supported on the Baileys engine.",
@@ -208,7 +213,9 @@
       "clickButton": "Failed to click button",
       "fileTooLarge": "File is too large (max 18 MB)",
       "searchHitSessionNotReady": "The session of this message is not connected",
-      "searchHitChatNotListed": "The chat of this message could not be found in the list"
+      "searchHitChatNotListed": "The chat of this message could not be found in the list",
+      "sendUncertainTitle": "Message outcome uncertain",
+      "sendUncertain": "Outcome uncertain. Check the chat before resending."
     },
     "loadMessagesError": "Couldn't load messages. Check the server logs.",
     "messageStatus": {
@@ -289,6 +296,7 @@
       "name": "Group name",
       "picture": "Group picture",
       "pictureHint": "Click this field to choose a new group picture.",
+      "pictureUnsupported": "Only JPEG, PNG, and WebP images are supported.",
       "readOnlyHint": "Only group admins can change this group.",
       "description": "Description",
       "descriptionPlaceholder": "Group description (optional)",
@@ -365,10 +373,10 @@
     "slash": {
       "title": "Canned replies",
       "hint": "Enter inserts the highlighted template. Send it when it is ready.",
-      "placeholder": "Message or /templateâ€¦",
+      "placeholder": "Message or /template…",
       "empty": "No template matches",
       "needsVars": "Fill in the template's placeholders before sending.",
-      "loading": "Loading templatesâ€¦ Enter waits for them.",
+      "loading": "Loading templates… Enter waits for them.",
       "loadError": "Templates could not be loaded",
       "close": "Close the template list",
       "more": "More templates match. Keep typing to narrow the list."
@@ -399,15 +407,16 @@
     "sessionNotKept": "The key was accepted, but this browser did not keep the session cookie. The dashboard and the API must be on the same site, or served from the same origin.",
     "help": "Need help?",
     "viewDocs": "View Documentation",
-    "footer": "Made with â¤ï¸ by Yudhi Armyndharis and the WhatsMsg Community",
-    "version": "v{{version}} Â· {{date}}"
+    "footer": "Made with ❤️ by Yudhi Armyndharis and the WhatsMsg Community",
+    "version": "v{{version}} · {{date}}",
+    "logoutIncomplete": "Sign-out did not reach the gateway. Your browser session cookie may still be active until you sign in again or clear site cookies."
   },
   "dashboard": {
     "title": "Dashboard",
     "subtitle": "Overview of your WhatsApp sessions and activity",
     "stats": {
       "activeSessions": "Connected Sessions",
-      "sessionsDetail": "{{running}} running Â· {{total}} total",
+      "sessionsDetail": "{{running}} running · {{total}} total",
       "messagesToday": "Messages Today",
       "webhooksConfigured": "Webhooks Configured",
       "totalMessages": "Total Messages"
@@ -501,10 +510,16 @@
       "teardownPending": "A credential teardown for this session is still settling. Wait a moment and try again.",
       "errorTitle": "Start Failed"
     },
+    "relink": {
+      "title": "Relink Session on This Node",
+      "message": "Stored credentials for session <strong>\"{{name}}\"</strong> are on another node.",
+      "warning": "Relinking starts a fresh pairing on this node and requires scanning a new QR code or entering a pairing code.",
+      "confirm": "Relink Session"
+    },
     "qr": {
       "title": "Scan QR Code",
       "step1": "<strong>1.</strong> Open WhatsApp on your phone",
-      "step2": "<strong>2.</strong> Tap <strong>Menu</strong> â†’ <strong>Linked Devices</strong>",
+      "step2": "<strong>2.</strong> Tap <strong>Menu</strong> → <strong>Linked Devices</strong>",
       "step3": "<strong>3.</strong> Tap <strong>Link a Device</strong> and scan this QR",
       "autoRefresh": "QR updates automatically every 5 seconds",
       "generating": "Generating QR code...",
@@ -536,7 +551,7 @@
       "configured": "{{host}} ({{type}})",
       "noProxy": "No proxy configured",
       "hasCredentials": "Credentials are stored but not shown. Enter a full URL to change them.",
-      "hint": "Changes apply on the next session start, not to a running connection. The proxy must be real and reachable â€” an unreachable value blocks QR delivery: on whatsapp-web.js the start returns 504; on Baileys the start succeeds and the session keeps retrying.",
+      "hint": "Changes apply on the next session start, not to a running connection. The proxy must be real and reachable — an unreachable value blocks QR delivery: on whatsapp-web.js the start returns 504; on Baileys the start succeeds and the session keeps retrying.",
       "createHint": "Only needed when your network cannot reach WhatsApp directly. Must be a real, reachable proxy.",
       "invalidUrl": "Enter a valid http, https, socks4, or socks5 proxy URL.",
       "saveSuccessTitle": "Proxy Saved",
@@ -589,7 +604,7 @@
       "successTitle": "Device Unlinked",
       "success": "Unlink completed: the device was logged out and the local session credentials were cleared. Reconnecting requires a fresh QR scan or pairing code.",
       "incompleteTitle": "Unlink Incomplete",
-      "incomplete": "The session stopped locally, but the logout operation is incomplete â€” the device may still be linked. Start the session and retry the logout.",
+      "incomplete": "The session stopped locally, but the logout operation is incomplete — the device may still be linked. Start the session and retry the logout.",
       "failedTitle": "Unlink Failed",
       "failed": "Failed to unlink the session."
     },
@@ -600,7 +615,7 @@
       "phonePlaceholder": "e.g., 919876543210",
       "phoneHint": "Digits only (no +, spaces, or dashes) in international format (country code + number).",
       "relinkWarning": "On the whatsapp-web.js engine, requesting a code for a number that already has a linked session can make WhatsApp unlink that device. Use the QR tab if that session must stay up.",
-      "invalidPhone": "Enter a valid phone number: 6â€“15 digits, country code first, no symbols.",
+      "invalidPhone": "Enter a valid phone number: 6–15 digits, country code first, no symbols.",
       "generateButton": "Generate Pairing Code",
       "generating": "Generating pairing code...",
       "codeLabel": "Your Pairing Code",
@@ -610,7 +625,7 @@
       "step2": "<strong>2.</strong> Tap <strong>Menu</strong> or <strong>Settings</strong> and select <strong>Linked Devices</strong>",
       "step3": "<strong>3.</strong> Tap <strong>Link a Device</strong>, then tap <strong>Link with phone number instead</strong>",
       "step4": "<strong>4.</strong> Enter the 8-character code shown above on your phone",
-      "waitingConnection": "Waiting for your phone to linkâ€¦"
+      "waitingConnection": "Waiting for your phone to link…"
     },
     "restriction": {
       "reachout_timelock": "New chats blocked",
@@ -1038,7 +1053,7 @@
     "bulkRecipientsHint": "One phone number or chat ID per line (max 100)",
     "bulkRecipientsCount": "Recipients: {{count}}",
     "bulkDelay": "Delay Between Messages (ms)",
-    "bulkDelayHint": "1000â€“60000 ms (default 3000)",
+    "bulkDelayHint": "1000–60000 ms (default 3000)",
     "bulkMediaKind": "Send as",
     "bulkMediaHint": "With an attachment, the message becomes its caption. A picked file travels inside the request, so large files for many recipients need a public media URL instead.",
     "bulkMediaTooLarge": "This file is too large to send inline to {{count}} recipients: at that count each file can be at most {{size}}. Use a public media URL instead, or send to fewer recipients.",
@@ -1075,10 +1090,13 @@
         "cancelled": "Cancelled",
         "failed": "Failed"
       },
-      "progress": "Sent {{sent}} of {{total}} Â· {{failed}} failed Â· {{pending}} pending",
+      "progress": "Sent {{sent}} of {{total}} · {{failed}} failed · {{pending}} pending",
       "cancel": "Cancel Batch",
-      "cancelling": "Cancelling..."
-    }
+      "cancelling": "Cancelling...",
+      "progressUnavailable": "Live progress polling requires the messages:read permission."
+    },
+    "uncertainLabel": "Outcome Uncertain",
+    "sendUncertain": "Outcome uncertain. Check the chat before resending."
   },
   "numberChecker": {
     "subtitle": "Verify if phone numbers have active WhatsApp accounts silently without sending messages",
@@ -1111,8 +1129,8 @@
       "empty": "Enter a phone number and click \"Check\" to see its WhatsApp status."
     },
     "preview": {
-      "prefixed": "Will check as: <strong>+{{number}}</strong> (10 digits â†’ auto-prefixed with 91)",
-      "kept": "Will check as: <strong>+{{number}}</strong> (12 digits â†’ kept as-is)",
+      "prefixed": "Will check as: <strong>+{{number}}</strong> (10 digits → auto-prefixed with 91)",
+      "kept": "Will check as: <strong>+{{number}}</strong> (12 digits → kept as-is)",
       "digits": "Will check as: <strong>+{{number}}</strong> ({{digits}} digits)"
     },
     "prefixHint": {
@@ -1163,8 +1181,8 @@
       "numbersHint": "Paste phone numbers with the country code, one per line or comma-separated. Up to {{max}} numbers per run.",
       "parsed": "<strong>{{count}}</strong> unique number parsed",
       "parsed_other": "<strong>{{count}}</strong> unique numbers parsed",
-      "tenDigitAdded": "({{ten}} ten-digit â†’ +91 added)",
-      "tenDigitAddedPreserved": "({{ten}} ten-digit â†’ +91 added, {{twelve}} twelve-digit preserved)",
+      "tenDigitAdded": "({{ten}} ten-digit → +91 added)",
+      "tenDigitAddedPreserved": "({{ten}} ten-digit → +91 added, {{twelve}} twelve-digit preserved)",
       "tooMany": "Too many numbers: {{parsed}} parsed, at most {{max}} per run. Remove {{excess}} to start.",
       "tooLong": "Left out, more than {{max}} digits (not one number): {{count}}. Put each number on its own line.",
       "start": "Start Batch Check",
@@ -1230,7 +1248,7 @@
       "headlessDesc": "Run the browser without a visible UI (recommended for production).",
       "sessionDataPath": "Session Data Path",
       "browserArgs": "Browser Arguments",
-      "noBrowser": "This engine connects over WebSocket â€” it has no browser, so there are no headless or browser-argument settings. The active engine is applied after a restart.",
+      "noBrowser": "This engine connects over WebSocket — it has no browser, so there are no headless or browser-argument settings. The active engine is applied after a restart.",
       "restartNote": "Switching the engine takes effect after a server restart.",
       "webVersion": "WhatsApp Web build",
       "webVersionNative": "auto (whatsapp-web.js default)",
@@ -1258,7 +1276,7 @@
       "disabledDesc": "Enable Redis for caching, BullMQ message queues, rate-limit counters, and multi-node WebSocket fan-out.",
       "passwordOptional": "(optional)",
       "bullMqUrlCopied": "Bull MQ dashboard URL copied",
-      "bullMqUrlHint": "Open it with an ADMIN API key â€” a browser tab can't authenticate."
+      "bullMqUrlHint": "Open it with an ADMIN API key — a browser tab can't authenticate."
     },
     "storage": {
       "title": "Storage Configuration",
@@ -1282,13 +1300,13 @@
       "disconnected": "Disconnected",
       "disabled": "Disabled"
     },
-    "envPinNote": "Pinned by the environment variable {{name}} â€” this is the running value; dashboard changes won't apply until that variable is unset.",
+    "envPinNote": "Pinned by the environment variable {{name}} — this is the running value; dashboard changes won't apply until that variable is unset.",
     "envPinFlagNote": "Pinned by the environment variable {{name}}: the built-in container still starts at every boot while it is set to true and this service is in use, even with this toggle off.",
-    "pendingRestartNote": "Saved, but not applied yet â€” restart the server for this change to take effect.",
+    "pendingRestartNote": "Saved, but not applied yet — restart the server for this change to take effect.",
     "pendingBuiltInNote": "Saved, but not applied yet: the server runs with an external service now, and a restart switches it to the built-in container.",
     "pendingExternalNote": "Saved, but not applied yet: the server runs with the built-in container now, and a restart switches it to an external service.",
     "migration": {
-      "title": "Heads up â€” this changes the data backend",
+      "title": "Heads up — this changes the data backend",
       "dbWarning": "The new database starts empty. Download a backup of your current data now (while still on the old database), then restore it after the restart.",
       "storageWarning": "Existing media files are not moved to the new storage backend automatically; they'll remain in the old location.",
       "downloadBackup": "Download backup first",
@@ -1311,8 +1329,8 @@
     },
     "restart": {
       "idleTitle": "Configuration saved",
-      "restartingTitle": "Restarting serverâ€¦",
-      "waitingTitle": "Please waitâ€¦",
+      "restartingTitle": "Restarting server…",
+      "waitingTitle": "Please wait…",
       "successTitle": "Server ready",
       "errorTitle": "Restart failed",
       "idleDesc": "Configuration has been saved to <code>.env.generated</code>.<br/>A server restart is required to apply the changes.",
@@ -1381,8 +1399,8 @@
     "installModal": {
       "title": "Install a plugin",
       "hint": "Upload a plugin packaged as a .zip (with a manifest.json). It runs sandboxed once enabled.",
-      "trustWarning": "Plugins run with the gateway's full process privileges â€” the sandbox contains crashes, not malicious code. Install only plugins you trust.",
-      "choose": "Choose a .zip fileâ€¦",
+      "trustWarning": "Plugins run with the gateway's full process privileges — the sandbox contains crashes, not malicious code. Install only plugins you trust.",
+      "choose": "Choose a .zip file…",
       "tooLarge": "The file exceeds the 5 MB limit.",
       "catalogHint": "Install directly from the WhatsMsg plugin catalog. The .zip is fetched server-side through the SSRF guard, then validated and sandboxed.",
       "catalogTeaser": "Looking for plugins?",
@@ -1419,7 +1437,7 @@
       "saveActivation": "Save activation",
       "perSessionTitle": "Per-session config",
       "perSessionDesc": "Override the global config for a session; untouched fields inherit the global value.",
-      "selectSession": "Select a sessionâ€¦",
+      "selectSession": "Select a session…",
       "saveOverride": "Save override",
       "clearOverride": "Clear override"
     },
@@ -1442,13 +1460,13 @@
         "verifyTokenPlaceholder": "Token the provider echoes on verification",
         "secret": "Ingress secret (optional)",
         "secretPlaceholder": "Provider's webhook secret (e.g. Chatwoot)",
-        "secretHint": "Leave blank to auto-generate (shown once). If the provider fixes its own webhook secret, paste it here â€” an auto-generated secret won't match.",
+        "secretHint": "Leave blank to auto-generate (shown once). If the provider fixes its own webhook secret, paste it here — an auto-generated secret won't match.",
         "config": "Config (optional JSON)",
         "configPlaceholder": "{ }"
       },
       "created": {
         "title": "Instance created",
-        "hint": "Copy the secret now â€” it is shown only once.",
+        "hint": "Copy the secret now — it is shown only once.",
         "secret": "Signing secret",
         "ingressUrls": "Ingress URL(s)",
         "verifyToken": "Verify token"
@@ -1495,14 +1513,14 @@
       "installed": "Installed",
       "noDownload": "This catalog entry has no download URL.",
       "noMatch": "No plugins match your search.",
-      "searchPlaceholder": "Search pluginsâ€¦",
+      "searchPlaceholder": "Search plugins…",
       "update": "Update",
       "updateAvailable": "Update available",
       "updated": "Plugin updated"
     }
   },
   "search": {
-    "placeholder": "Search messagesâ€¦",
+    "placeholder": "Search messages…",
     "loadMore": "Show more ({{shown}} of {{total}})",
     "empty": "No messages found.",
     "error": "Search failed. Try again.",
@@ -1510,6 +1528,6 @@
     "scope": {
       "current": "This session"
     },
-    "loading": "Searchingâ€¦"
+    "loading": "Searching…"
   }
 }

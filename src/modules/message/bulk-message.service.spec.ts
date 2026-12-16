@@ -2811,6 +2811,21 @@ describe('BulkMessageService.cancelBatch', () => {
 
     await expect(service.cancelBatch('s1', 'bx')).rejects.toThrow(/already completed/i);
   });
+
+  it('keeps processingBatches and abort controller active when the DB update rejects', async () => {
+    const markers = (service as unknown as { processingBatches: Map<string, boolean> }).processingBatches;
+    const aborts = (service as unknown as { batchAborts: Map<string, AbortController> }).batchAborts;
+    const controller = new AbortController();
+    markers.set('b1', true);
+    aborts.set('b1', controller);
+    repo.findOne.mockResolvedValueOnce(batchWithStatus(BatchStatus.PROCESSING));
+    repo.update.mockRejectedValueOnce(new Error('transient db write failure'));
+
+    await expect(service.cancelBatch('s1', 'bx')).rejects.toThrow('transient db write failure');
+
+    expect(markers.get('b1')).toBe(true);
+    expect(controller.signal.aborted).toBe(false);
+  });
 });
 
 describe('BulkMessageService.createBatch base64 media cap', () => {
@@ -3166,7 +3181,7 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
   let batchRepo: Repository<MessageBatch>;
   let resultRepo: Repository<MessageBatchResult>;
   let engines: EngineRegistry;
-  let engine: { sendTextMessage: jest.Mock };
+  let engine: { sendTextMessage: jest.Mock; sendImageMessage: jest.Mock };
   let service: BulkMessageService;
 
   beforeEach(async () => {
@@ -3181,6 +3196,7 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
     engines = new EngineRegistry();
     engine = {
       sendTextMessage: jest.fn(),
+      sendImageMessage: jest.fn(),
     };
     engines.set('s1', engine as unknown as IWhatsAppEngine);
     service = new BulkMessageService(
@@ -3528,7 +3544,7 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
     expect(await resultRepo.countBy({ batchDbId: batch.id })).toBe(0);
   });
 
-  it('exposes committed item results to concurrent getBatchStatus and cancelBatch while child upsert is in flight', async () => {
+  it('exposes committed child item results to concurrent getBatchStatus and cancelBatch while progress update is in flight', async () => {
     engine.sendTextMessage
       .mockResolvedValueOnce({ id: 'wa-live-0', timestamp: 100 })
       .mockResolvedValueOnce({ id: 'wa-live-1', timestamp: 101 });
@@ -3550,29 +3566,36 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
       }),
     );
 
-    let enteredUpsert!: () => void;
-    const atUpsert = new Promise<void>(resolve => (enteredUpsert = resolve));
-    let releaseUpsert!: () => void;
-    const upsertGate = new Promise<void>(resolve => (releaseUpsert = resolve));
+    let enteredProgressUpdate!: () => void;
+    const atProgressUpdate = new Promise<void>(resolve => (enteredProgressUpdate = resolve));
+    let releaseProgressUpdate!: () => void;
+    const progressUpdateGate = new Promise<void>(resolve => (releaseProgressUpdate = resolve));
 
-    const realUpsert = resultRepo.upsert.bind(resultRepo);
+    const realUpdate = batchRepo.update.bind(batchRepo);
     let paused = false;
-    jest.spyOn(resultRepo, 'upsert').mockImplementation(async (entity, conflictPaths) => {
-      if (!paused) {
+    jest.spyOn(batchRepo, 'update').mockImplementation(async (criteria, partial) => {
+      const isProgressCheckpoint =
+        typeof criteria === 'object' &&
+        criteria !== null &&
+        (criteria as { status?: unknown }).status === BatchStatus.PROCESSING &&
+        typeof partial === 'object' &&
+        partial !== null &&
+        'progress' in partial;
+      if (isProgressCheckpoint && !paused) {
         paused = true;
-        enteredUpsert();
-        await upsertGate;
+        enteredProgressUpdate();
+        await progressUpdateGate;
       }
-      return realUpsert(entity, conflictPaths);
+      return realUpdate(criteria, partial);
     });
 
     const run = runBatchSync(batch);
-    await atUpsert;
+    await atProgressUpdate;
 
-    // Progress is already committed (sent=1), while message_batch_results has 0 rows yet.
-    expect(await resultRepo.countBy({ batchDbId: batch.id })).toBe(0);
+    // Child row is already committed in message_batch_results while message_batches.progress has not updated yet.
+    expect(await resultRepo.countBy({ batchDbId: batch.id })).toBe(1);
     const liveStatus = await service.getBatchStatus('s1', 'norm-live-merge');
-    expect(liveStatus.progress.sent).toBe(1);
+    expect(liveStatus.progress.sent).toBe(0);
     expect(liveStatus.results).toHaveLength(1);
     expect(liveStatus.results[0]).toMatchObject({
       chatId: 'a@c.us',
@@ -3589,67 +3612,193 @@ describe('BulkMessageService normalized message_batch_results storage', () => {
       messageId: 'wa-live-0',
     });
 
-    releaseUpsert();
+    releaseProgressUpdate();
     await run;
 
     const finalStatus = await service.getBatchStatus('s1', 'norm-live-merge');
     expect(finalStatus.status).toBe(BatchStatus.CANCELLED);
+    expect(finalStatus.progress.sent).toBe(1);
     expect(finalStatus.results).toHaveLength(1);
     expect(finalStatus.results[0].messageId).toBe('wa-live-0');
   });
 
-  it('backfills legacy message_batches.results into message_batch_results when resuming from currentIndex > 0', async () => {
-    engine.sendTextMessage.mockResolvedValueOnce({ id: 'wa-resumed-2', timestamp: 300 });
-    const legacySentAt = new Date('2026-01-01T00:00:00.000Z');
+  it('persists the sent item result before progress so a crash between writes never drops an already-sent recipient', async () => {
+    engine.sendTextMessage
+      .mockResolvedValueOnce({ id: 'wa-crash-0', timestamp: 100 })
+      .mockResolvedValueOnce({ id: 'wa-crash-1', timestamp: 101 });
 
     const batch = await batchRepo.save(
       batchRepo.create({
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        batchId: 'norm-legacy-resume',
+        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        batchId: 'norm-split-crash',
         sessionId: 's1',
         status: BatchStatus.PENDING,
         messages: [
-          { chatId: 'a@c.us', type: 'text', content: { text: '0' } },
-          { chatId: 'b@c.us', type: 'text', content: { text: '1' } },
-          { chatId: 'c@c.us', type: 'text', content: { text: '2' } },
+          { chatId: 'a@c.us', type: 'text', content: { text: '1' } },
+          { chatId: 'b@c.us', type: 'text', content: { text: '2' } },
         ],
         options: { delayBetweenMessages: 0, randomizeDelay: false, stopOnError: false },
-        progress: { total: 3, sent: 1, failed: 1, pending: 1, cancelled: 0 },
-        results: [
-          { chatId: 'a@c.us', status: BatchMessageStatus.SENT, messageId: 'wa-legacy-0', sentAt: legacySentAt },
-          {
-            chatId: 'b@c.us',
-            status: BatchMessageStatus.FAILED,
-            error: { code: 'SEND_FAILED', message: 'legacy err' },
-          },
+        progress: { total: 2, sent: 0, failed: 0, pending: 2, cancelled: 0 },
+        results: [],
+        currentIndex: 0,
+      }),
+    );
+
+    let enteredSecondWrite!: () => void;
+    const atSecondWrite = new Promise<void>(resolve => (enteredSecondWrite = resolve));
+    let releaseSecondWrite!: () => void;
+    const secondWriteGate = new Promise<void>(resolve => (releaseSecondWrite = resolve));
+
+    let checkpointWrites = 0;
+    const realUpdate = batchRepo.update.bind(batchRepo);
+    const realUpsert = resultRepo.upsert.bind(resultRepo);
+
+    jest.spyOn(batchRepo, 'update').mockImplementation(async (criteria, partial) => {
+      const isProgressCheckpoint =
+        typeof criteria === 'object' &&
+        criteria !== null &&
+        (criteria as { status?: unknown }).status === BatchStatus.PROCESSING &&
+        typeof partial === 'object' &&
+        partial !== null &&
+        'progress' in partial;
+      if (isProgressCheckpoint) {
+        checkpointWrites++;
+        if (checkpointWrites === 2) {
+          enteredSecondWrite();
+          await secondWriteGate;
+          throw new Error('simulated crash');
+        }
+      }
+      return realUpdate(criteria, partial);
+    });
+
+    jest.spyOn(resultRepo, 'upsert').mockImplementation(async (entity, conflictPaths) => {
+      checkpointWrites++;
+      if (checkpointWrites === 2) {
+        enteredSecondWrite();
+        await secondWriteGate;
+        throw new Error('simulated crash');
+      }
+      return realUpsert(entity, conflictPaths);
+    });
+
+    const run = runBatchSync(batch);
+    await atSecondWrite;
+
+    try {
+      // Simulate a fresh process booting after the previous worker died between the two writes.
+      const recoveredService = new BulkMessageService(
+        batchRepo,
+        new EngineRegistry(),
+        { saveOutgoingMessage: jest.fn().mockResolvedValue(undefined) } as unknown as MessageService,
+        {
+          execute: jest.fn((_ev: string, data: unknown) => Promise.resolve({ continue: true, data })),
+        } as unknown as HookManager,
+        {
+          assertSendAllowed: jest.fn().mockResolvedValue(undefined),
+          recordSendFailure: jest.fn(),
+          recordSendSuccess: jest.fn(),
+        } as unknown as SendPacingService,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        resultRepo,
+      );
+      await recoveredService.onApplicationBootstrap();
+
+      const status = await recoveredService.getBatchStatus('s1', 'norm-split-crash');
+      expect(status.status).toBe(BatchStatus.FAILED);
+      expect(status.results).toHaveLength(1);
+      expect(status.results[0]).toMatchObject({
+        chatId: 'a@c.us',
+        status: BatchMessageStatus.SENT,
+        messageId: 'wa-crash-0',
+      });
+      expect(status.progress.sent).toBeLessThanOrEqual(status.results.length);
+    } finally {
+      releaseSecondWrite();
+      await run.catch(() => undefined);
+    }
+  });
+
+  it('marks batch FAILED and strips inline media in failOrphanedBatch even when flushing unpersisted results throws, without advancing progress', async () => {
+    engine.sendTextMessage.mockResolvedValueOnce({ id: 'wa-0', timestamp: 100 });
+    engine.sendImageMessage.mockResolvedValueOnce({ id: 'wa-img-1', timestamp: 101 });
+
+    const batch = await batchRepo.save(
+      batchRepo.create({
+        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        batchId: 'norm-flush-still-fails',
+        sessionId: 's1',
+        status: BatchStatus.PENDING,
+        messages: [
+          { chatId: 'a@c.us', type: 'text', content: { text: '1' } },
+          { chatId: 'b@c.us', type: 'image', content: { image: { base64: 'QUJD', mimetype: 'image/png' } } },
         ],
-        currentIndex: 2,
+        options: { delayBetweenMessages: 0, randomizeDelay: false, stopOnError: false },
+        progress: { total: 2, sent: 0, failed: 0, pending: 2, cancelled: 0 },
+        results: [],
+        currentIndex: 0,
+      }),
+    );
+
+    const realUpsert = resultRepo.upsert.bind(resultRepo);
+    jest.spyOn(resultRepo, 'upsert').mockImplementation((entity, conflictPaths) => {
+      const row = entity as { itemIndex?: number };
+      if (row.itemIndex === 1) {
+        return Promise.reject(new Error('child table write rejected'));
+      }
+      return realUpsert(entity, conflictPaths);
+    });
+
+    await expect(runBatchSync(batch)).rejects.toThrow('child table write rejected');
+
+    const rawParent = await batchRepo.findOneByOrFail({ id: batch.id });
+    expect(rawParent.status).toBe(BatchStatus.FAILED);
+    expect(rawParent.completedAt).toBeTruthy();
+    expect((rawParent.messages[1].content as { image?: { base64?: string } }).image?.base64).toBeUndefined();
+    expect(rawParent.progress).toEqual({ total: 2, sent: 1, failed: 0, pending: 1, cancelled: 0 });
+    expect(rawParent.currentIndex).toBe(1);
+    expect(await resultRepo.countBy({ batchDbId: batch.id })).toBe(1);
+  });
+
+  it('clamps messageId to 255 code points and strips NUL bytes when persisting normalized result rows', async () => {
+    const oversizedAscii = `true_${'1'.repeat(250)}@c.us_3EB01234567890`;
+    const surrogateAtBoundary = `${'a'.repeat(254)}\u{1F600}tail`;
+    const withNul = 'wa-\u0000id';
+    engine.sendTextMessage
+      .mockResolvedValueOnce({ id: oversizedAscii, timestamp: 100 })
+      .mockResolvedValueOnce({ id: surrogateAtBoundary, timestamp: 101 })
+      .mockResolvedValueOnce({ id: withNul, timestamp: 102 });
+
+    const batch = await batchRepo.save(
+      batchRepo.create({
+        id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        batchId: 'norm-long-msgid',
+        sessionId: 's1',
+        status: BatchStatus.PENDING,
+        messages: [
+          { chatId: 'a@c.us', type: 'text', content: { text: '1' } },
+          { chatId: 'b@c.us', type: 'text', content: { text: '2' } },
+          { chatId: 'c@c.us', type: 'text', content: { text: '3' } },
+        ],
+        options: { delayBetweenMessages: 0, randomizeDelay: false, stopOnError: false },
+        progress: { total: 3, sent: 0, failed: 0, pending: 3, cancelled: 0 },
+        results: [],
+        currentIndex: 0,
       }),
     );
 
     await runBatchSync(batch);
 
-    const childRows = await resultRepo.find({ where: { batchDbId: batch.id }, order: { itemIndex: 'ASC' } });
-    expect(childRows.map(r => r.itemIndex)).toEqual([0, 1, 2]);
-
-    const status = await service.getBatchStatus('s1', 'norm-legacy-resume');
-    expect(status.status).toBe(BatchStatus.COMPLETED);
-    expect(status.results).toHaveLength(3);
-    expect(status.results[0]).toMatchObject({
-      chatId: 'a@c.us',
-      status: BatchMessageStatus.SENT,
-      messageId: 'wa-legacy-0',
-      sentAt: legacySentAt,
-    });
-    expect(status.results[1]).toEqual({
-      chatId: 'b@c.us',
-      status: BatchMessageStatus.FAILED,
-      error: { code: 'SEND_FAILED', message: 'legacy err' },
-    });
-    expect(status.results[2]).toMatchObject({
-      chatId: 'c@c.us',
-      status: BatchMessageStatus.SENT,
-      messageId: 'wa-resumed-2',
-    });
+    const rows = await resultRepo.find({ where: { batchDbId: batch.id }, order: { itemIndex: 'ASC' } });
+    expect(rows).toHaveLength(3);
+    expect(rows[0].messageId).toBe(oversizedAscii.slice(0, 255));
+    expect(Array.from(rows[0].messageId!).length).toBe(255);
+    expect(rows[1].messageId).toBe(`${'a'.repeat(254)}\u{1F600}`);
+    expect(Array.from(rows[1].messageId!).length).toBe(255);
+    expect(rows[2].messageId).toBe('wa-id');
   });
 });

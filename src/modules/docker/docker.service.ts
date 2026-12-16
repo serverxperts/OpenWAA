@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { createLogger } from '../../common/services/logger.service';
 import Docker from 'dockerode';
 import { isEnvPinned, isOsProvidedEnv } from '../../config/env-precedence';
+import { resolvePositiveIntEnv } from '../../common/utils/env-int';
 import { readGeneratedEnv } from '../infra/generated-env';
 import { BUNDLED_SERVICE_ENV, namesBundledContainer } from './bundled-host';
 
@@ -48,6 +49,8 @@ export function hostPinnedElsewhere(profile: string, env: NodeJS.ProcessEnv = pr
   const [key] = BUNDLED_SERVICE_ENV[profile] ?? [];
   return key !== undefined && isEnvPinned(key) && !namesBundledContainer(profile, env[key]);
 }
+
+const nonBlank = (value?: string): string | undefined => (value?.trim() ? value : undefined);
 
 function dataTargetsBuiltinPostgres(read: (key: string) => string | undefined): boolean {
   if (read('DATABASE_TYPE') !== 'postgres') return false;
@@ -254,7 +257,9 @@ export class DockerService implements OnModuleInit {
     if (dockerHost) {
       const match = /^tcp:\/\/([^:]+):(\d+)$/.exec(dockerHost);
       if (match) {
-        return { host: match[1], port: parseInt(match[2], 10), protocol: 'http' };
+        const port = resolvePositiveIntEnv(match[2], 0, 65535);
+        if (!port) return null;
+        return { host: match[1], port, protocol: 'http' };
       }
       if (dockerHost.startsWith('unix://')) {
         if (!allowLocalSocket) return null;
@@ -562,12 +567,12 @@ export class DockerService implements OnModuleInit {
         env: [
           // Prefer the canonical names the app/dashboard use; fall back to the legacy ones, then the
           // built-in default, so the bundled MinIO and the app share credentials.
-          `MINIO_ROOT_USER=${nextBoot('S3_ACCESS_KEY_ID') || nextBoot('S3_ACCESS_KEY') || 'minioadmin'}`,
-          `MINIO_ROOT_PASSWORD=${nextBoot('S3_SECRET_ACCESS_KEY') || nextBoot('S3_SECRET_KEY') || 'minioadmin'}`,
+          `MINIO_ROOT_USER=${nonBlank(nextBoot('S3_ACCESS_KEY_ID')) || nonBlank(nextBoot('S3_ACCESS_KEY')) || 'minioadmin'}`,
+          `MINIO_ROOT_PASSWORD=${nonBlank(nextBoot('S3_SECRET_ACCESS_KEY')) || nonBlank(nextBoot('S3_SECRET_KEY')) || 'minioadmin'}`,
         ],
         volumes: [{ name: 'openwa_minio-data', path: '/data' }],
         healthcheck: {
-          test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live'],
+          test: ['CMD', 'curl', '-f', 'http://127.0.0.1:9000/minio/health/live'],
           interval: 10000000000,
           timeout: 5000000000,
           retries: 3,
@@ -816,8 +821,8 @@ export class DockerService implements OnModuleInit {
   /**
    * Stop a managed profile's container and RETAIN it for a later re-enable.
    *
-   * Deliberately stop-only — no `container.remove()`. The bundled docker-socket-proxy
-   * (tecnativa/docker-socket-proxy, pinned v0.5.0) never reads its `DELETE` env flag: its
+   * Deliberately stop-only, with no `container.remove()`. The bundled docker-socket-proxy
+   * (tecnativa/docker-socket-proxy, pinned 3.4) never reads its `DELETE` env flag: its
    * haproxy.cfg method gate is `deny unless METH_GET || env(POST)`, so container deletion is
    * admitted only as an undocumented side effect of POST being enabled — a contract any proxy
    * upgrade may withdraw. Stopping needs nothing beyond POST /containers/{id}/stop, which the

@@ -353,8 +353,8 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 5000): Pro
           res.end(JSON.stringify({ authenticated: Boolean(validated), apiKeyId: validated?.apiKey.id ?? null }));
         },
         err => {
-          res.writeHead(500);
-          res.end(String(err));
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: String(err) }));
         },
       );
     });
@@ -368,15 +368,18 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 5000): Pro
       const sid = '3f8d1c2a-4b6e-4f0d-9a7c-2e5b8d1f6a3c';
       const interceptor = new SessionProxyInterceptor(
         { getAllAndOverride: jest.fn().mockReturnValue(false) } as unknown as Reflector,
+        {} as never,
         {
-          findOne: jest.fn().mockResolvedValue({
+          nodeId: 'replica-a',
+          nodeUrl: 'http://127.0.0.1:2785',
+          findLiveOwner: jest.fn().mockResolvedValue({
             id: sid,
             nodeId: 'replica-b',
             nodeUrl: peerUrl,
             leaseExpiresAt: new Date(Date.now() + 60_000),
           }),
+          findPairedNode: jest.fn().mockResolvedValue(null),
         } as never,
-        { nodeId: 'replica-a', nodeUrl: 'http://127.0.0.1:2785' } as never,
         config,
       );
 
@@ -886,7 +889,7 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 5000): Pro
         builtIn: false,
       };
       (loaderB as unknown as { plugins: Map<string, unknown> }).plugins.set('sync-plugin', livePlugin);
-      loaderB.onModuleInit();
+      await loaderB.onModuleInit();
 
       const publishBSpy = jest.spyOn(cacheB, 'publish');
       const setStatusBSpy = jest.spyOn(storageB, 'setPluginStatus');

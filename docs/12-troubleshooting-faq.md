@@ -118,13 +118,13 @@ and `docker-compose.dev.yml` already do; this applies to a healthcheck you wrote
 
 ```dockerfile
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -f http://localhost:2785/api/health/ready || exit 1
+    CMD curl -f http://127.0.0.1:2785/api/health/ready || exit 1
 ```
 
 ```yaml
 # docker-compose healthcheck
 healthcheck:
-  test: ['CMD', 'curl', '-f', 'http://localhost:2785/api/health/ready']
+  test: ['CMD', 'curl', '-f', 'http://127.0.0.1:2785/api/health/ready']
 ```
 
 Ensure `curl` is installed in the production stage:
@@ -1675,6 +1675,10 @@ Once an archive is copied off, the last command removes it from `/app/data/backu
 The shipped script also covers `main.sqlite`, the selected data store, whatsapp-web.js state,
 `BAILEYS_AUTH_DIR` (default `./data/baileys`), media, plugin packages/state, and generated secrets. Apply
 retention/encryption to completed archives externally; see the [backup and restore runbooks](./11-operational-runbooks.md#runbook-database-backup).
+
+**Q: Why did my linked sessions stay `disconnected` after restarting OpenWA?**
+
+> A: `AUTO_START_SESSIONS` defaults to `false` in the gateway runtime, production `docker-compose.yml`, and the Helm chart (only `docker-compose.dev.yml` defaults an unset value to `true` for local development). On a single-instance deployment, set `AUTO_START_SESSIONS=true` so previously linked sessions reconnect automatically on boot, or start each session explicitly via `POST /api/sessions/{sessionId}/start`. Sessions stopped with `POST /stop` or `POST /force-kill`, or logged out, stay disconnected until started explicitly. In multi-replica HA, auto-start only boots sessions whose WhatsApp credentials live on the local pod's volume.
 
 **Q: I lost the admin API key. How do I get back in?**
 

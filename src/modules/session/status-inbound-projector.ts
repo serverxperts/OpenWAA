@@ -8,7 +8,7 @@ import { LoggerService } from '../../common/services/logger.service';
 import { IncomingMessage, IWhatsAppEngine } from '../../engine/interfaces/whatsapp-engine.interface';
 import { RecoveryQueue, isDatabaseUnavailable } from '../../common/utils/recovery-queue';
 import { KeptInbound, keptInboundKey, type KeptInboundKind } from './received-row';
-import { SessionOwnershipService, nodeOwnsSession } from './session-ownership.service';
+import { SessionOwnershipService, nodeOwnsOrUncontested, nodeOwnsSession } from './session-ownership.service';
 
 /**
  * Projects inbound status/story broadcasts and story revocations into StatusStoreService,
@@ -94,9 +94,23 @@ export class StatusInboundProjector {
       await this.statusStore.removeRevoked(kept.sessionId, statusId, by);
       return true;
     }
-    const { row, created } = await this.statusStore.ingest(kept.sessionId, JSON.parse(kept.raw) as IncomingStatus);
-    if (!nodeOwnsSession(this.ownership, kept.sessionId)) return true;
-    if (created && row.expiresAt > Date.now()) this.dispatchStatusReceived(kept.sessionId, row);
+    let row = kept.ingestedRow;
+    if (!row) {
+      const owned = nodeOwnsSession(this.ownership, kept.sessionId)
+        ? true
+        : await nodeOwnsOrUncontested(this.ownership, kept.sessionId);
+      if (!owned) return true;
+      const ingested = await this.statusStore.ingest(kept.sessionId, JSON.parse(kept.raw) as IncomingStatus);
+      if (!ingested.created) return true;
+      row = ingested.row;
+      kept.ingestedRow = row;
+    }
+    if (row.expiresAt <= Date.now()) return true;
+    const stillOwned = nodeOwnsSession(this.ownership, kept.sessionId)
+      ? true
+      : await nodeOwnsOrUncontested(this.ownership, kept.sessionId);
+    if (!stillOwned) return true;
+    this.dispatchStatusReceived(kept.sessionId, row);
     return true;
   }
 
