@@ -599,6 +599,48 @@ export function renderLandingHtml(nonce: string): string {
 </html>`;
 }
 
+function authShellCss(): string {
+  return `
+    :root { --notch-ink: #080809; --cream: #F5F5F0; --white: #FFFFFF; --primary: #f97316; --primary-dark: #ea580c; --text-dark: #111827; --muted-light: #4b5563; --border-light: rgba(17,24,39,0.1); }
+    .auth-canvas { position: relative; min-height: 100vh; display: flex; flex-direction: column; background: linear-gradient(180deg, var(--cream) 0%, var(--cream) 60%, var(--white) 100%); color: var(--text-dark); font-family: 'Inter', system-ui, sans-serif; overflow-x: hidden; }
+    .auth-canvas h1, .auth-canvas h2, .auth-canvas .font-display { font-family: 'Outfit', system-ui, sans-serif; letter-spacing: -0.025em; }
+    .notch-shell { position: fixed; top: 0; left: 0; right: 0; z-index: 80; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; }
+    .notch-header { position: relative; isolation: isolate; width: min(860px, calc(100vw - 48px)); color: #f5f5f7; pointer-events: auto; }
+    .notch-surface { position: absolute; inset: 0; z-index: -1; border-radius: 0 0 24px 24px; background: rgba(8,8,9,0.94); backdrop-filter: blur(14px); box-shadow: 0 12px 32px -14px rgba(0,0,0,0.65), inset 0 -1px rgba(255,255,255,0.1); }
+    .notch-surface:before, .notch-surface:after { content: ""; position: absolute; top: 0; width: 22px; height: 22px; pointer-events: none; }
+    .notch-surface:before { left: -22px; background: radial-gradient(circle at 0 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
+    .notch-surface:after { right: -22px; background: radial-gradient(circle at 100% 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
+    .notch-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; height: 54px; padding: 0 22px; }
+    .notch-lockup { display: inline-flex; align-items: center; gap: 9px; font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 1rem; color: #f5f5f7; text-decoration: none; }
+    .notch-mark { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; display: block; }
+    .notch-links { display: flex; align-items: center; gap: 18px; font-size: 0.88rem; color: #b8bcc8; }
+    .notch-links a:hover { color: #fff; }
+    .auth-stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; padding: 108px 20px 64px; }
+    .auth-card { position: relative; z-index: 3; width: 100%; max-width: 470px; background: var(--white); border: 1px solid var(--border-light); border-radius: 22px; padding: 32px; box-shadow: 0 24px 60px -18px rgba(17,20,24,0.14); animation: authRise 0.65s cubic-bezier(.22,1,.36,1) both; }
+    .auth-card h1 { margin: 12px 0 6px; font-size: 1.85rem; font-weight: 600; color: #111418; }
+    .auth-eyebrow { display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px; background: rgba(249,115,22,0.1); color: #ea580c; font-size: 0.78rem; font-weight: 600; }
+    .auth-card label { color: #374151; font-weight: 500; font-size: 0.84rem; }
+    .auth-card input, .auth-card select { background: #f9fafb; border: 1px solid rgba(17,24,39,0.14); color: #111827; border-radius: 10px; padding: 11px 13px; }
+    .auth-card input:focus, .auth-card select:focus { border-color: var(--primary); background: #fff; }
+    .auth-btn { display: inline-flex; align-items: center; justify-content: center; height: 44px; padding: 0 22px; border-radius: 999px; font-weight: 600; font-size: 0.92rem; border: 1px solid transparent; cursor: pointer; background: var(--primary); color: #fff; transition: transform 0.18s ease, background 0.18s ease; text-decoration: none; }
+    .auth-btn:hover { background: var(--primary-dark); transform: translateY(-1px); }
+    .auth-btn-sm { height: 34px; padding: 0 14px; font-size: 0.82rem; }
+    .auth-btn-ghost { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.14); color: #f5f5f7; }
+    .auth-btn-ghost:hover { background: rgba(255,255,255,0.14); }
+    .hx-tile { position: absolute; width: 58px; height: 58px; border-radius: 15px; background: var(--white); border: 1px solid rgba(17,24,39,0.08); box-shadow: 0 14px 30px -12px rgba(17,20,24,0.12); display: grid; place-items: center; color: var(--primary); z-index: 2; animation: authOrb 6s ease-in-out infinite; }
+    .hx-tile svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .hx-tile--a { top: 22%; left: 10%; }
+    .hx-tile--b { bottom: 20%; left: 13%; animation-delay: 1.2s; }
+    .hx-tile--c { top: 24%; right: 10%; animation-delay: 0.7s; }
+    .hx-tile--d { bottom: 20%; right: 13%; animation-delay: 1.7s; }
+    .auth-foot { background: var(--notch-ink); color: #9ca3af; padding: 20px 24px; font-size: 0.84rem; border-top: 1px solid rgba(255,255,255,0.08); }
+    .auth-foot-in { max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    @keyframes authRise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+    @keyframes authOrb { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+    @media (max-width: 900px) { .hx-tile, .notch-links { display: none; } }
+  `;
+}
+
 export function renderSignupHtml(nonce: string): string {
   const n = escAttr(nonce || '');
   return `<!doctype html>
@@ -608,18 +650,39 @@ export function renderSignupHtml(nonce: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Create Account — WhatsMsg</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style nonce="${n}">
     ${baseCss()}
-    .auth-box { max-width: 480px; margin: 44px auto; }
+    ${authShellCss()}
     .msg { margin-top: 12px; font-size: 0.9rem; }
   </style>
 </head>
-<body>
-  <header class="nav"><div class="wrap nav-in"><a href="/" class="logo"><img src="/openwa_logo.webp" alt="WhatsMsg" class="logo-img" /><span>WhatsMsg</span></a><div class="nav-cta"><a href="/portal" class="btn btn-outline">Login</a></div></div></header>
-  <main class="wrap">
-    <div class="card auth-box">
-      <h1 style="margin:0 0 6px;font-size:1.5rem;">Create Your Workspace</h1>
-      <p style="margin:0 0 18px;color:var(--muted);font-size:0.9rem;">Sign up, verify your email, and activate your WhatsApp plan.</p>
+<body class="auth-canvas">
+  <div class="notch-shell">
+    <header class="notch-header">
+      <div class="notch-surface"></div>
+      <div class="notch-bar">
+        <a href="/" class="notch-lockup"><img src="/openwa_logo.webp" alt="WhatsMsg" class="notch-mark" /><span>WhatsMsg</span></a>
+        <nav class="notch-links"><a href="/#capabilities">Capabilities</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a href="/portal" class="auth-btn auth-btn-sm auth-btn-ghost">Sign in</a>
+        </div>
+      </div>
+    </header>
+  </div>
+
+  <main class="auth-stage">
+    <div class="hx-tile hx-tile--a" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+    <div class="hx-tile hx-tile--b" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
+    <div class="hx-tile hx-tile--c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+    <div class="hx-tile hx-tile--d" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
+
+    <div class="auth-card">
+      <span class="auth-eyebrow">New Workspace</span>
+      <h1>Create your <span style="color:#f97316;">workspace</span></h1>
+      <p style="margin:0 0 20px;color:var(--muted-light);font-size:0.92rem;">Sign up, verify your email, and activate your WhatsApp plan.</p>
       <form id="signupForm">
         <div class="field"><label for="name">Full Name</label><input id="name" required placeholder="Rohan Kumar" /></div>
         <div class="field"><label for="businessName">Business Name</label><input id="businessName" required placeholder="Aradhya Enterprises" /></div>
@@ -627,12 +690,19 @@ export function renderSignupHtml(nonce: string): string {
         <div class="field"><label for="phone">Phone / WhatsApp (Optional)</label><input id="phone" placeholder="+91 9876543210" /></div>
         <div class="field"><label for="password">Password (min 8 characters)</label><input id="password" type="password" minlength="8" required /></div>
         <div class="field"><label for="planSlug">Selected Plan</label><select id="planSlug"><option value="">Select later in portal</option></select></div>
-        <button class="btn btn-primary" style="width:100%;" type="submit">Create Account &amp; Verify Email</button>
+        <button class="auth-btn" style="width:100%;" type="submit">Create Account &amp; Verify Email</button>
       </form>
       <div id="msg" class="msg"></div>
-      <p style="margin:16px 0 0;font-size:0.86rem;color:var(--muted);">Already have an account? <a href="/portal" style="color:var(--brand);font-weight:700;">Sign in</a></p>
+      <p style="margin:16px 0 0;font-size:0.86rem;color:var(--muted-light);text-align:center;">Already have an account? <a href="/portal" style="color:#ea580c;font-weight:600;">Sign in</a></p>
     </div>
   </main>
+
+  <footer class="auth-foot">
+    <div class="auth-foot-in">
+      <span>&copy; 2026 WhatsMsg</span>
+      <div style="display:flex;gap:16px;"><a href="/">Home</a><a href="/#pricing">Pricing</a><a href="/portal">Customer Portal</a></div>
+    </div>
+  </footer>
   <script nonce="${n}">
     (function () {
       const qs = new URLSearchParams(window.location.search);
@@ -653,7 +723,7 @@ export function renderSignupHtml(nonce: string): string {
       document.getElementById('signupForm').addEventListener('submit', async function (ev) {
         ev.preventDefault();
         const msg = document.getElementById('msg');
-        msg.style.color = '#98aba5';
+        msg.style.color = '#4b5563';
         msg.textContent = 'Creating workspace...';
         const res = await fetch('/api/saas/auth/signup', {
           method: 'POST',
@@ -669,11 +739,11 @@ export function renderSignupHtml(nonce: string): string {
         });
         const data = await res.json().catch(function () { return {}; });
         if (!res.ok) {
-          msg.style.color = '#ef4444';
+          msg.style.color = '#dc2626';
           msg.textContent = data.message || 'Signup failed.';
           return;
         }
-        msg.style.color = '#34d399';
+        msg.style.color = '#059669';
         msg.innerHTML = 'Account created! Verify your email to continue: <a href="' + data.verifyUrl + '" style="text-decoration:underline;font-weight:700;">Verify Email Now</a>';
       });
     })();
@@ -691,10 +761,30 @@ export function renderVerifyEmailHtml(nonce: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Verify Email — WhatsMsg</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <style nonce="${n}">${baseCss()}.box{max-width:460px;margin:60px auto;text-align:center;}</style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style nonce="${n}">${baseCss()}${authShellCss()}</style>
 </head>
-<body>
-  <main class="wrap"><div class="card box"><h1 style="margin:0 0 10px;">Email Verification</h1><p id="status" style="color:var(--muted);">Verifying your email...</p><a id="goBtn" href="/portal" class="btn btn-primary" style="display:none;margin-top:14px;">Open Customer Portal</a></div></main>
+<body class="auth-canvas">
+  <div class="notch-shell">
+    <header class="notch-header">
+      <div class="notch-surface"></div>
+      <div class="notch-bar">
+        <a href="/" class="notch-lockup"><img src="/openwa_logo.webp" alt="WhatsMsg" class="notch-mark" /><span>WhatsMsg</span></a>
+        <a href="/portal" class="auth-btn auth-btn-sm auth-btn-ghost">Customer Portal</a>
+      </div>
+    </header>
+  </div>
+  <main class="auth-stage">
+    <div class="auth-card" style="text-align:center;">
+      <span class="auth-eyebrow">Verification</span>
+      <h1>Email Verification</h1>
+      <p id="status" style="color:var(--muted-light);">Verifying your email...</p>
+      <a id="goBtn" href="/portal" class="auth-btn" style="display:none;margin-top:14px;">Open Customer Portal</a>
+    </div>
+  </main>
+  <footer class="auth-foot"><div class="auth-foot-in"><span>&copy; 2026 WhatsMsg</span><a href="/">Back to Home</a></div></footer>
   <script nonce="${n}">
     (function () {
       const token = new URLSearchParams(window.location.search).get('token') || '';
@@ -704,8 +794,8 @@ export function renderVerifyEmailHtml(nonce: string): string {
       fetch('/api/saas/auth/verify-email?token=' + encodeURIComponent(token))
         .then(async function (r) { return { ok: r.ok, d: await r.json() }; })
         .then(function (x) {
-          if (!x.ok) { status.style.color = '#ef4444'; status.textContent = x.d.message || 'Verification failed.'; return; }
-          status.style.color = '#34d399';
+          if (!x.ok) { status.style.color = '#dc2626'; status.textContent = x.d.message || 'Verification failed.'; return; }
+          status.style.color = '#059669';
           status.textContent = 'Email verified! Your workspace is ready.';
           goBtn.style.display = 'inline-flex';
         })
@@ -725,8 +815,12 @@ export function renderCustomerPortalHtml(nonce: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Workspace Portal — WhatsMsg</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style nonce="${n}">
     ${baseCss()}
+    ${authShellCss()}
     :root { --sb-bg: #0f0f10; --card-bg: #19191b; --main-bg: #141415; --raised-bg: #232325; --green: #4cc38a; --green-soft: rgba(76,195,138,0.12); }
     body { background: var(--main-bg); margin: 0; }
     .auth-wrap { min-height: 100vh; display: flex; flex-direction: column; }
@@ -821,29 +915,44 @@ export function renderCustomerPortalHtml(nonce: string): string {
   </style>
 </head>
 <body>
-  <div id="loginView" class="auth-wrap" style="display:none;">
-    <header class="nav">
-      <div class="wrap nav-in">
-        <a href="/" class="logo"><img src="/openwa_logo.webp" alt="WhatsMsg" class="logo-img" /><span>WhatsMsg</span></a>
-        <div class="nav-cta">
-          <a href="/#pricing" class="btn btn-outline">Plans</a>
-          <a href="/signup" class="btn btn-primary">Create Account</a>
+  <div id="loginView" class="auth-canvas" style="display:none;">
+    <div class="notch-shell">
+      <header class="notch-header">
+        <div class="notch-surface"></div>
+        <div class="notch-bar">
+          <a href="/" class="notch-lockup"><img src="/openwa_logo.webp" alt="WhatsMsg" class="notch-mark" /><span>WhatsMsg</span></a>
+          <nav class="notch-links"><a href="/#capabilities">Capabilities</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <a href="/signup" class="auth-btn auth-btn-sm">Create Account</a>
+          </div>
         </div>
-      </div>
-    </header>
-    <main class="wrap">
-      <div class="card auth-box">
-        <h1 style="margin:0 0 6px;font-size:1.45rem;">Customer Portal Sign In</h1>
-        <p style="margin:0 0 18px;color:var(--muted);font-size:0.9rem;">Sign in to manage your WhatsApp devices, API keys, webhooks, and billing.</p>
+      </header>
+    </div>
+    <main class="auth-stage">
+      <div class="hx-tile hx-tile--a" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+      <div class="hx-tile hx-tile--b" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
+      <div class="hx-tile hx-tile--c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+      <div class="hx-tile hx-tile--d" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
+
+      <div class="auth-card">
+        <span class="auth-eyebrow">Customer Portal</span>
+        <h1>Sign in to <span style="color:#f97316;">WhatsMsg</span></h1>
+        <p style="margin:0 0 20px;color:var(--muted-light);font-size:0.92rem;">Manage your WhatsApp devices, API keys, webhooks, and billing.</p>
         <form id="loginForm">
-          <div class="field"><label for="lEmail">Email</label><input id="lEmail" type="email" required /></div>
-          <div class="field"><label for="lPass">Password</label><input id="lPass" type="password" required /></div>
-          <button class="btn btn-primary" style="width:100%;" type="submit">Sign In</button>
+          <div class="field"><label for="lEmail">Email</label><input id="lEmail" type="email" placeholder="you@company.com" required /></div>
+          <div class="field"><label for="lPass">Password</label><input id="lPass" type="password" placeholder="Enter your password" required /></div>
+          <button class="auth-btn" style="width:100%;" type="submit">Sign In</button>
         </form>
         <div id="lMsg" style="margin-top:12px;font-size:0.88rem;"></div>
-        <p style="margin:14px 0 0;font-size:0.86rem;color:var(--muted);">New here? <a href="/signup" style="color:var(--brand);font-weight:700;">Create an account</a></p>
+        <p style="margin:16px 0 0;font-size:0.86rem;color:var(--muted-light);text-align:center;">New here? <a href="/signup" style="color:#ea580c;font-weight:600;">Create an account</a></p>
       </div>
     </main>
+    <footer class="auth-foot">
+      <div class="auth-foot-in">
+        <span>&copy; 2026 WhatsMsg</span>
+        <div style="display:flex;gap:16px;"><a href="/">Home</a><a href="/#pricing">Pricing</a><a href="/signup">Create Account</a></div>
+      </div>
+    </footer>
   </div>
 
   <div id="dashShell" class="shell">
