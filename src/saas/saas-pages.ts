@@ -699,6 +699,36 @@ export function renderCustomerPortalHtml(nonce: string): string {
     </div>
   </div>
 
+  <!-- MANUAL UPI PAYMENT MODAL -->
+  <div id="upiModal" class="modal-bg">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;">Pay via UPI</h3>
+        <button id="btnCloseUpi" class="btn btn-outline btn-sm" type="button">Close</button>
+      </div>
+      <div style="text-align:center;margin-top:10px;">
+        <div style="font-size:1.45rem;font-weight:800;color:#34d399;" id="upiModalAmt">&#8377;0</div>
+        <div style="font-size:0.8rem;color:var(--muted);">Order: <code id="upiModalRef">-</code></div>
+        <div id="upiQrBox" class="qr-frame" style="min-width:200px;min-height:200px;"><span style="color:#475569;font-size:0.85rem;">Loading UPI QR...</span></div>
+        <div style="font-size:0.88rem;margin-bottom:8px;">
+          UPI ID: <code id="upiModalId">-</code>
+          <button id="btnCopyUpi" class="btn btn-outline btn-sm" type="button" style="margin-left:6px;">Copy</button>
+        </div>
+        <div id="upiModalNote" style="font-size:0.8rem;color:var(--muted);margin-bottom:10px;"></div>
+        <a id="upiDeepLink" href="#" class="btn btn-outline btn-sm" style="display:inline-flex;margin-bottom:10px;">Open UPI App</a>
+      </div>
+      <hr style="border:none;border-top:1px solid var(--border);margin:12px 0;" />
+      <form id="utrForm">
+        <div class="field" style="margin-bottom:10px;">
+          <label for="utrInput">Enter UTR / Transaction ID after payment</label>
+          <input id="utrInput" type="text" placeholder="e.g. 432198765432" required minlength="6" />
+        </div>
+        <button class="btn btn-primary" style="width:100%;" type="submit">Submit UTR for Admin Approval</button>
+      </form>
+      <div id="utrMsg" style="margin-top:10px;font-size:0.85rem;"></div>
+    </div>
+  </div>
+
   <!-- QR & PAIRING MODAL -->
   <div id="qrModal" class="modal-bg">
     <div class="modal-card">
@@ -830,22 +860,66 @@ export function renderCustomerPortalHtml(nonce: string): string {
         }).join('') : '<tr><td colspan="4" style="color:var(--muted);">No webhooks configured for this device.</td></tr>';
       }
 
+      let activeUpiOrderRef = null;
+
+      function openUpiModal(d) {
+        activeUpiOrderRef = d.orderRef;
+        document.getElementById('upiModalAmt').textContent = 'INR ' + Number(d.amountInr || 0);
+        document.getElementById('upiModalRef').textContent = d.orderRef || '-';
+        document.getElementById('upiModalId').textContent = d.upiId || '-';
+        document.getElementById('upiModalNote').textContent = d.instructions || ('Pay to ' + (d.payeeName || 'WhatsMsg') + ' and submit your UTR below.');
+        document.getElementById('upiDeepLink').setAttribute('href', d.upiUri || '#');
+        document.getElementById('upiQrBox').innerHTML = d.qrCodeDataUrl
+          ? '<img src="' + esc(d.qrCodeDataUrl) + '" alt="UPI QR" style="width:200px;height:200px;display:block;" />'
+          : '<span style="color:#475569;font-size:0.84rem;">Pay using UPI ID above</span>';
+        document.getElementById('utrInput').value = '';
+        document.getElementById('utrMsg').textContent = '';
+        document.getElementById('upiModal').classList.add('open');
+      }
+
+      document.getElementById('btnCloseUpi').addEventListener('click', function () {
+        document.getElementById('upiModal').classList.remove('open');
+      });
+      document.getElementById('btnCopyUpi').addEventListener('click', function () {
+        var txt = document.getElementById('upiModalId').textContent || '';
+        if (navigator.clipboard && txt) navigator.clipboard.writeText(txt);
+        document.getElementById('utrMsg').style.color = '#34d399';
+        document.getElementById('utrMsg').textContent = 'UPI ID copied!';
+      });
+      document.getElementById('utrForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const msg = document.getElementById('utrMsg');
+        const utr = document.getElementById('utrInput').value.trim();
+        msg.style.color = '#94a3b8';
+        msg.textContent = 'Submitting UTR...';
+        const res = await fetch('/api/saas/billing/submit-utr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderRef: activeUpiOrderRef, utr: utr })
+        });
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { msg.style.color = '#ef4444'; msg.textContent = d.message || 'UTR submission failed.'; return; }
+        msg.style.color = '#34d399';
+        msg.textContent = 'UTR submitted! Your plan will activate as soon as Admin approves it.';
+        loadMe();
+      });
+
       async function startCheckout(selectId, msgId) {
         const payMsg = document.getElementById(msgId);
         const slug = document.getElementById(selectId).value;
         if (!slug) { payMsg.textContent = 'Please select a published plan.'; return; }
         payMsg.style.color = '#94a3b8';
-        payMsg.textContent = 'Creating payment checkout...';
+        payMsg.textContent = 'Generating UPI payment QR...';
         const res = await fetch('/api/saas/billing/checkout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ planSlug: slug })
         });
         const d = await res.json().catch(function () { return {}; });
-        if (!res.ok) { payMsg.style.color = '#ef4444'; payMsg.textContent = d.message || 'Checkout creation failed.'; return; }
+        if (!res.ok) { payMsg.style.color = '#ef4444'; payMsg.textContent = d.message || 'Failed to create UPI order.'; return; }
         payMsg.style.color = '#34d399';
-        payMsg.textContent = 'Redirecting to checkout...';
-        window.location.href = d.checkoutUrl;
+        payMsg.textContent = 'UPI order ready: ' + d.orderRef;
+        openUpiModal(d);
       }
 
       async function rotateKey(boxId) {

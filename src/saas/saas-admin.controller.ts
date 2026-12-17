@@ -2,12 +2,16 @@ import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
 import { CapabilityAgnostic, RequireRole } from '../modules/auth/decorators/auth.decorators';
 import { ApiKeyRole } from '../modules/auth/entities/api-key.entity';
 import { SaasPlansService, type SavePlanDto } from './saas-plans.service';
+import { SaasBillingService } from './saas-billing.service';
 
 @RequireRole(ApiKeyRole.ADMIN)
 @CapabilityAgnostic()
 @Controller('saas/admin')
 export class SaasAdminController {
-  constructor(private readonly plansService: SaasPlansService) {}
+  constructor(
+    private readonly plansService: SaasPlansService,
+    private readonly billingService: SaasBillingService,
+  ) {}
 
   @Get('catalog')
   getCatalog() {
@@ -44,5 +48,31 @@ export class SaasAdminController {
   async listSubscriptions() {
     const subscriptions = await this.plansService.listCustomerSubscriptions();
     return { subscriptions };
+  }
+
+  @Get('upi-settings')
+  async getUpiSettings() {
+    return this.billingService.getUpiSettings();
+  }
+
+  @Put('upi-settings')
+  async updateUpiSettings(@Body() body: { upiId?: string; payeeName?: string; instructions?: string }) {
+    return this.billingService.updateUpiSettings(body || {});
+  }
+
+  @Get('orders')
+  async listOrders() {
+    const orders = await this.billingService.listAdminOrders();
+    return { orders };
+  }
+
+  @Post('orders/:id/approve')
+  async approveOrder(@Param('id') id: string, @Body() body: { note?: string }) {
+    return this.billingService.approveOrder(id, body?.note);
+  }
+
+  @Post('orders/:id/reject')
+  async rejectOrder(@Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.billingService.rejectOrder(id, body?.reason);
   }
 }

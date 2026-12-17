@@ -3,10 +3,10 @@ import {
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
-  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as crypto from 'crypto';
+import * as QRCode from 'qrcode';
 import { Repository } from 'typeorm';
 import { ApiKey, ApiKeyRole } from '../modules/auth/entities/api-key.entity';
 import { hashApiKey } from '../modules/auth/api-key-hash';
@@ -16,6 +16,7 @@ import { SaasPaymentOrder, SaasPaymentOrderStatus } from './entities/saas-paymen
 import { SaasSubscription, SaasSubscriptionStatus } from './entities/saas-subscription.entity';
 import { SaasWorkspace } from './entities/saas-workspace.entity';
 import { SaasUser } from './entities/saas-user.entity';
+import { SaasBillingSettings } from './entities/saas-billing-settings.entity';
 
 @Injectable()
 export class SaasBillingService {
@@ -32,18 +33,50 @@ export class SaasBillingService {
     private readonly workspaceRepo: Repository<SaasWorkspace>,
     @InjectRepository(SaasUser, 'data')
     private readonly userRepo: Repository<SaasUser>,
+    @InjectRepository(SaasBillingSettings, 'data')
+    private readonly settingsRepo: Repository<SaasBillingSettings>,
     @InjectRepository(ApiKey, 'main')
     private readonly apiKeyRepo: Repository<ApiKey>,
   ) {}
 
-  verifyYoupiSignature(rawBody: string, signatureHeader: string | undefined): boolean {
-    const secret = process.env.YOUPI_WEBHOOK_SECRET || '';
-    if (!secret || !signatureHeader) return false;
-    const normalized = signatureHeader.trim().replace(/^sha256=/i, '').toLowerCase();
-    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex').toLowerCase();
-    const a = Buffer.from(normalized);
-    const b = Buffer.from(expected);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  async getUpiSettings(): Promise<{ upiId: string; payeeName: string; instructions: string }> {
+    const row = await this.settingsRepo.findOne({ where: { id: 'default' } });
+    return {
+      upiId: row?.upiId || '',
+      payeeName: row?.payeeName || 'WhatsMsg',
+      instructions: row?.instructions || '',
+    };
+  }
+
+  async updateUpiSettings(dto: { upiId?: string; payeeName?: string; instructions?: string }) {
+    const upiId = String(dto?.upiId || '').trim();
+    if (!upiId || !/^[\w.\-]{2,}@[a-zA-Z0-9.\-]{2,}$/.test(upiId)) {
+      throw new BadRequestException('Please enter a valid UPI ID (e.g. business@upi or 9876543210@ybl).');
+    }
+    const payeeName = String(dto?.payeeName || 'WhatsMsg').trim().slice(0, 120) || 'WhatsMsg';
+    const instructions = String(dto?.instructions || '').trim().slice(0, 1000);
+
+    let row = await this.settingsRepo.findOne({ where: { id: 'default' } });
+    if (!row) {
+      row = this.settingsRepo.create({ id: 'default', upiId, payeeName, instructions });
+    } else {
+      row.upiId = upiId;
+      row.payeeName = payeeName;
+      row.instructions = instructions;
+    }
+    await this.settingsRepo.save(row);
+    return { upiId: row.upiId, payeeName: row.payeeName, instructions: row.instructions };
+  }
+
+  buildUpiUri(upiId: string, payeeName: string, amountInr: number, orderRef: string): string {
+    const params = new URLSearchParams({
+      pa: upiId,
+      pn: payeeName,
+      am: amountInr.toFixed(2),
+      cu: 'INR',
+      tn: `WhatsMsg ${orderRef}`,
+    });
+    return `upi://pay?${params.toString()}`;
   }
 
   async createCheckoutOrder(workspaceId: string, planSlug: string) {
@@ -60,6 +93,11 @@ export class SaasBillingService {
     });
     if (!version) {
       throw new NotFoundException('Published plan version not found.');
+    }
+
+    const upi = await this.getUpiSettings();
+    if (!upi.upiId) {
+      throw new ServiceUnavailableException('UPI payment ID is not configured yet. Please contact Admin.');
     }
 
     const amountInr = Number(version.priceInr);
@@ -85,54 +123,8 @@ export class SaasBillingService {
       );
     }
 
-    const youpiUrl = (process.env.YOUPI_API_URL || 'https://upi.aradhyaerp.in').replace(/\/+$/, '');
-    const merchantId = process.env.YOUPI_MERCHANT_ID || '';
-    const merchantKey = process.env.YOUPI_MERCHANT_KEY || '';
-    const appPublicUrl = (process.env.APP_PUBLIC_URL || 'https://whatsmsg.in').replace(/\/+$/, '');
-
-    if (!merchantId || !merchantKey) {
-      throw new ServiceUnavailableException('Payment gateway credentials are not configured on this server.');
-    }
-
-    const ws = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
-    const owner = ws?.ownerUserId ? await this.userRepo.findOne({ where: { id: ws.ownerUserId } }) : null;
-
-    const resp = await fetch(`${youpiUrl}/api/v1/payments`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Merchant-Id': merchantId,
-        'X-Merchant-Key': merchantKey,
-      },
-      body: JSON.stringify({
-        orderId: orderRef,
-        amount: amountInr,
-        currency: 'INR',
-        returnUrl: `${appPublicUrl}/portal?order=${encodeURIComponent(orderRef)}`,
-        customerName: owner?.name || ws?.name || 'WhatsMsg Customer',
-        customerEmail: owner?.email || undefined,
-        customerPhone: owner?.phone || undefined,
-        metadata: {
-          workspaceId,
-          planId: plan.id,
-          planVersionId: version.id,
-          orderRef,
-        },
-      }),
-    });
-
-    const data = (await resp.json().catch(() => ({}))) as {
-      id?: string;
-      paymentId?: string;
-      checkoutUrl?: string;
-      error?: string;
-    };
-    if (!resp.ok || (!data.checkoutUrl && !data.id && !data.paymentId)) {
-      throw new ServiceUnavailableException(data.error || 'Failed to create payment checkout session.');
-    }
-
-    const gatewayPaymentId = data.id || data.paymentId || null;
-    const checkoutUrl = data.checkoutUrl || (gatewayPaymentId ? `${youpiUrl}/checkout/${gatewayPaymentId}` : null);
+    const upiUri = this.buildUpiUri(upi.upiId, upi.payeeName, amountInr, orderRef);
+    const qrCodeDataUrl = await QRCode.toDataURL(upiUri, { width: 240, margin: 1 });
 
     const order = await this.orderRepo.save(
       this.orderRepo.create({
@@ -141,13 +133,13 @@ export class SaasBillingService {
         planId: plan.id,
         planVersionId: version.id,
         orderRef,
-        gatewayPaymentId,
+        gatewayPaymentId: null,
         amountInr,
         amountPaise,
         currency: 'INR',
         status: SaasPaymentOrderStatus.PENDING,
-        gatewayStatus: 'INITIATED',
-        checkoutUrl,
+        gatewayStatus: 'AWAITING_PAYMENT',
+        checkoutUrl: upiUri,
       }),
     );
 
@@ -157,83 +149,114 @@ export class SaasBillingService {
     return {
       orderId: order.id,
       orderRef: order.orderRef,
-      gatewayPaymentId,
-      checkoutUrl,
       amountInr,
       currency: 'INR',
       status: order.status,
+      upiId: upi.upiId,
+      payeeName: upi.payeeName,
+      instructions: upi.instructions,
+      upiUri,
+      qrCodeDataUrl,
     };
   }
 
-  async handleYoupiWebhook(
-    rawBody: string,
-    signatureHeader: string | undefined,
-    payload: Record<string, unknown>,
-  ): Promise<{ accepted: boolean; activated: boolean; duplicate?: boolean; orderRef?: string }> {
-    if (!this.verifyYoupiSignature(rawBody, signatureHeader)) {
-      throw new UnauthorizedException('Invalid payment webhook signature.');
+  async submitUtr(workspaceId: string, orderRef: string, utrInput: string) {
+    const ref = String(orderRef || '').trim();
+    const utr = String(utrInput || '').trim();
+    if (!ref) {
+      throw new BadRequestException('Order reference is required.');
+    }
+    if (!utr || !/^[a-zA-Z0-9\-_]{6,64}$/.test(utr)) {
+      throw new BadRequestException('Please enter a valid UTR / UPI Transaction ID (6-64 alphanumeric characters).');
     }
 
-    const orderRef = String(payload.orderId || payload.orderRef || '').trim();
-    const gatewayPaymentId = String(payload.paymentId || payload.id || '').trim();
-    const status = String(payload.status || payload.event || '').trim().toUpperCase();
-    const currency = String(payload.currency || 'INR').trim().toUpperCase();
-    const payloadAmountPaise =
-      payload.amountPaise !== undefined
-        ? BigInt(String(payload.amountPaise))
-        : payload.amount !== undefined
-          ? BigInt(Math.round(Number(payload.amount) * 100))
-          : null;
-
-    const order = orderRef
-      ? await this.orderRepo.findOne({ where: { orderRef } })
-      : gatewayPaymentId
-        ? await this.orderRepo.findOne({ where: { gatewayPaymentId } })
-        : null;
-
+    const order = await this.orderRepo.findOne({ where: { orderRef: ref, workspaceId } });
     if (!order) {
-      throw new NotFoundException('Matching SaaS payment order not found.');
+      throw new NotFoundException('Payment order not found.');
     }
-
     if (
       order.status === SaasPaymentOrderStatus.OBSERVED_SUCCESS ||
       order.status === SaasPaymentOrderStatus.RECONCILED
     ) {
-      return { accepted: true, activated: false, duplicate: true, orderRef: order.orderRef };
+      return { ok: true, alreadyApproved: true, orderRef: order.orderRef, status: order.status };
+    }
+    if (order.status === SaasPaymentOrderStatus.FAILED || order.status === SaasPaymentOrderStatus.EXPIRED) {
+      throw new BadRequestException('This order is closed. Please create a new payment order.');
     }
 
-    if (currency !== order.currency.toUpperCase()) {
-      throw new BadRequestException('Currency mismatch on webhook payload.');
-    }
-    if (payloadAmountPaise === null || payloadAmountPaise !== BigInt(order.amountPaise)) {
-      throw new BadRequestException('Amount mismatch on webhook payload.');
-    }
+    order.bankReference = utr;
+    order.gatewayStatus = 'UTR_SUBMITTED';
+    order.webhookPayloadJson = {
+      ...(order.webhookPayloadJson || {}),
+      utr,
+      submittedAt: new Date().toISOString(),
+    };
+    await this.orderRepo.save(order);
 
-    return this.applyGatewayOrderUpdate(order, status, payload);
+    return {
+      ok: true,
+      orderRef: order.orderRef,
+      utr,
+      status: order.status,
+      gatewayStatus: order.gatewayStatus,
+    };
   }
 
-  private async applyGatewayOrderUpdate(
-    order: SaasPaymentOrder,
-    status: string,
-    payload: Record<string, unknown>,
-  ): Promise<{ accepted: boolean; activated: boolean; duplicate?: boolean; orderRef?: string }> {
-    const ACTIVATION_STATUSES = new Set(['OBSERVED_SUCCESS', 'RECONCILED', 'SUCCESS', 'SUCCEEDED']);
-    order.gatewayStatus = status;
-    order.webhookPayloadJson = payload;
-    if (payload.bankReferenceNumber || payload.utr) {
-      order.bankReference = String(payload.bankReferenceNumber || payload.utr);
+  async listAdminOrders() {
+    const orders = await this.orderRepo.find({
+      order: { createdAt: 'DESC' },
+      take: 100,
+    });
+    const workspaces = await this.workspaceRepo.find();
+    const users = await this.userRepo.find();
+    const plans = await this.planRepo.find();
+
+    const wsMap = new Map(workspaces.map((w) => [w.id, w]));
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    const planMap = new Map(plans.map((p) => [p.id, p]));
+
+    return orders.map((o) => {
+      const ws = wsMap.get(o.workspaceId);
+      const owner = ws?.ownerUserId ? userMap.get(ws.ownerUserId) : undefined;
+      const plan = planMap.get(o.planId);
+      return {
+        id: o.id,
+        orderRef: o.orderRef,
+        workspaceId: o.workspaceId,
+        workspaceName: ws?.name || o.workspaceId,
+        ownerEmail: owner?.email || '-',
+        planName: plan?.name || '-',
+        billingPeriod: plan?.billingPeriod || 'monthly',
+        amountInr: o.amountInr,
+        status: o.status,
+        gatewayStatus: o.gatewayStatus || 'AWAITING_PAYMENT',
+        bankReference: o.bankReference || null,
+        paidAt: o.paidAt,
+        createdAt: o.createdAt,
+      };
+    });
+  }
+
+  async approveOrder(orderId: string, adminNote?: string) {
+    const order = await this.orderRepo.findOne({ where: { id: orderId } });
+    if (!order) {
+      throw new NotFoundException('Payment order not found.');
+    }
+    if (
+      order.status === SaasPaymentOrderStatus.OBSERVED_SUCCESS ||
+      order.status === SaasPaymentOrderStatus.RECONCILED
+    ) {
+      return { approved: true, duplicate: true, orderRef: order.orderRef };
     }
 
-    if (!ACTIVATION_STATUSES.has(status)) {
-      if (status === 'FAILED') order.status = SaasPaymentOrderStatus.FAILED;
-      if (status === 'EXPIRED') order.status = SaasPaymentOrderStatus.EXPIRED;
-      await this.orderRepo.save(order);
-      return { accepted: true, activated: false, orderRef: order.orderRef };
-    }
-
-    order.status =
-      status === 'RECONCILED' ? SaasPaymentOrderStatus.RECONCILED : SaasPaymentOrderStatus.OBSERVED_SUCCESS;
+    order.status = SaasPaymentOrderStatus.RECONCILED;
+    order.gatewayStatus = 'MANUAL_APPROVED';
     order.paidAt = new Date();
+    order.webhookPayloadJson = {
+      ...(order.webhookPayloadJson || {}),
+      approvedAt: order.paidAt.toISOString(),
+      adminNote: adminNote ? String(adminNote).trim() : undefined,
+    };
     await this.orderRepo.save(order);
 
     const plan = await this.planRepo.findOne({ where: { id: order.planId } });
@@ -269,49 +292,31 @@ export class SaasBillingService {
 
     await this.ensureWorkspaceApiKey(order.workspaceId);
 
-    return { accepted: true, activated: true, orderRef: order.orderRef };
+    return { approved: true, activated: true, orderRef: order.orderRef, expiresAt };
   }
 
-  async syncPendingOrdersWithGateway(workspaceId: string): Promise<void> {
-    const youpiUrl = (process.env.YOUPI_BASE_URL || '').replace(/\/+$/, '');
-    const merchantId = process.env.YOUPI_MERCHANT_ID || '';
-    const merchantKey = process.env.YOUPI_MERCHANT_KEY || '';
-    if (!youpiUrl || !merchantId || !merchantKey) return;
-
-    const pendingOrders = await this.orderRepo.find({
-      where: { workspaceId, status: SaasPaymentOrderStatus.PENDING },
-      order: { createdAt: 'DESC' },
-      take: 5,
-    });
-
-    for (const order of pendingOrders) {
-      if (!order.gatewayPaymentId) continue;
-      try {
-        const resp = await fetch(`${youpiUrl}/api/v1/payments/${encodeURIComponent(order.gatewayPaymentId)}`, {
-          headers: {
-            'X-Merchant-Id': merchantId,
-            'X-Merchant-Key': merchantKey,
-          },
-        });
-        if (!resp.ok) continue;
-        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
-        const status = String(data.status || data.internalStatus || '').trim().toUpperCase();
-        const currency = String(data.currency || 'INR').trim().toUpperCase();
-        const payloadAmountPaise =
-          data.amountPaise !== undefined
-            ? BigInt(String(data.amountPaise))
-            : data.amount !== undefined
-              ? BigInt(Math.round(Number(data.amount) * 100))
-              : null;
-        if (!status || currency !== order.currency.toUpperCase()) continue;
-        if (payloadAmountPaise !== null && payloadAmountPaise !== BigInt(order.amountPaise)) continue;
-        if (['OBSERVED_SUCCESS', 'RECONCILED', 'SUCCESS', 'SUCCEEDED', 'FAILED', 'EXPIRED'].includes(status)) {
-          await this.applyGatewayOrderUpdate(order, status, data);
-        }
-      } catch {
-        // Non-blocking sync; webhook remains primary activation path
-      }
+  async rejectOrder(orderId: string, reason?: string) {
+    const order = await this.orderRepo.findOne({ where: { id: orderId } });
+    if (!order) {
+      throw new NotFoundException('Payment order not found.');
     }
+    if (
+      order.status === SaasPaymentOrderStatus.OBSERVED_SUCCESS ||
+      order.status === SaasPaymentOrderStatus.RECONCILED
+    ) {
+      throw new BadRequestException('Already approved orders cannot be rejected.');
+    }
+
+    order.status = SaasPaymentOrderStatus.FAILED;
+    order.gatewayStatus = 'REJECTED';
+    order.webhookPayloadJson = {
+      ...(order.webhookPayloadJson || {}),
+      rejectedAt: new Date().toISOString(),
+      reason: reason ? String(reason).trim() : 'Payment not verified by admin',
+    };
+    await this.orderRepo.save(order);
+
+    return { rejected: true, orderRef: order.orderRef };
   }
 
   async ensureWorkspaceApiKey(workspaceId: string): Promise<{ created: boolean; keyPrefix?: string; plainKey?: string }> {
@@ -366,7 +371,7 @@ export class SaasBillingService {
   }
 
   async getBillingHistory(workspaceId: string) {
-    await this.syncPendingOrdersWithGateway(workspaceId);
+    const upi = await this.getUpiSettings();
     const orders = await this.orderRepo.find({
       where: { workspaceId },
       order: { createdAt: 'DESC' },
@@ -376,6 +381,6 @@ export class SaasBillingService {
       where: { workspaceId, isActive: true },
       select: { id: true, name: true, keyPrefix: true, createdAt: true, lastUsedAt: true },
     });
-    return { orders, apiKeys: keys };
+    return { orders, apiKeys: keys, upiConfigured: Boolean(upi.upiId) };
   }
 }

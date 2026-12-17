@@ -8,6 +8,7 @@ import { SaasPlanVersion } from './entities/saas-plan-version.entity';
 import { SaasSubscription } from './entities/saas-subscription.entity';
 import { SaasPaymentOrder } from './entities/saas-payment-order.entity';
 import { SaasDeviceUsageMonthly } from './entities/saas-device-usage.entity';
+import { SaasBillingSettings } from './entities/saas-billing-settings.entity';
 import { Session } from '../modules/session/entities/session.entity';
 import { ApiKey } from '../modules/auth/entities/api-key.entity';
 import { SaasService } from './saas.service';
@@ -38,6 +39,7 @@ import { WebhookModule } from '../modules/webhook/webhook.module';
         SaasSubscription,
         SaasPaymentOrder,
         SaasDeviceUsageMonthly,
+        SaasBillingSettings,
         Session,
       ],
       'data',

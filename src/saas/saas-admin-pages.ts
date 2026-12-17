@@ -190,6 +190,30 @@ export function renderAdminPlansHtml(nonce: string): string {
           </aside>
         </div>
 
+        <section class="card" style="margin-top:20px;">
+          <h3 style="margin:0 0 8px;">Manual UPI Payment Settings</h3>
+          <p style="margin:0 0 12px;color:var(--muted);font-size:0.86rem;">Customers will scan this UPI QR / ID in their portal and submit their UTR for your manual approval.</p>
+          <form id="upiSettingsForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:end;">
+            <div class="field" style="margin:0;"><label for="upiIdInput">Your UPI ID</label><input id="upiIdInput" type="text" placeholder="e.g. business@ybl" required /></div>
+            <div class="field" style="margin:0;"><label for="upiPayeeInput">Payee / Business Name</label><input id="upiPayeeInput" type="text" placeholder="WhatsMsg" /></div>
+            <div class="field" style="margin:0;"><label for="upiNoteInput">Payment Instructions (Optional)</label><input id="upiNoteInput" type="text" placeholder="e.g. Pay & enter 12-digit UTR" /></div>
+            <div><button class="btn btn-primary" type="submit">Save UPI Settings</button></div>
+          </form>
+          <div id="upiSettingsMsg" style="margin-top:10px;font-size:0.86rem;"></div>
+        </section>
+
+        <section class="card" style="margin-top:20px;overflow-x:auto;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <h3 style="margin:0;">Customer UPI Payments (Manual Approval)</h3>
+            <button id="btnReloadOrders" class="btn btn-outline" type="button">Refresh Orders</button>
+          </div>
+          <table>
+            <thead><tr><th>Order Ref</th><th>Workspace / Email</th><th>Plan</th><th>Amount</th><th>UTR / Txn Ref</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="ordersAdminBody"><tr><td colspan="7" style="color:var(--muted);">Loading...</td></tr></tbody>
+          </table>
+          <div id="ordersAdminMsg" style="margin-top:10px;font-size:0.86rem;"></div>
+        </section>
+
         <section class="card" style="margin-top:20px;overflow-x:auto;">
           <h3 style="margin:0 0 12px;">Customer Subscriptions &amp; Plan Versions</h3>
           <table>
@@ -347,7 +371,33 @@ export function renderAdminPlansHtml(nonce: string): string {
         buildSwitches();
         renderLivePreview();
 
-        const [pRes, sRes] = await Promise.all([api('/api/saas/admin/plans'), api('/api/saas/admin/subscriptions')]);
+        const [pRes, sRes, uRes, oRes] = await Promise.all([
+          api('/api/saas/admin/plans'),
+          api('/api/saas/admin/subscriptions'),
+          api('/api/saas/admin/upi-settings'),
+          api('/api/saas/admin/orders')
+        ]);
+        if (uRes.ok) {
+          const uData = await uRes.json().catch(function () { return {}; });
+          document.getElementById('upiIdInput').value = uData.upiId || '';
+          document.getElementById('upiPayeeInput').value = uData.payeeName || 'WhatsMsg';
+          document.getElementById('upiNoteInput').value = uData.instructions || '';
+        }
+        if (oRes.ok) {
+          const oData = await oRes.json().catch(function () { return {}; });
+          const orders = oData.orders || [];
+          document.getElementById('ordersAdminBody').innerHTML = orders.length
+            ? orders.map(function (o) {
+                var isDone = o.status === 'observed_success' || o.status === 'reconciled';
+                var isClosed = isDone || o.status === 'failed' || o.status === 'expired';
+                var stLabel = o.gatewayStatus === 'UTR_SUBMITTED' && !isDone ? 'UTR_SUBMITTED' : String(o.status || '').toUpperCase();
+                var actHtml = isClosed
+                  ? '<span class="badge">' + esc(stLabel) + '</span>'
+                  : '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-primary" data-ord-act="approve" data-id="' + esc(o.id) + '" type="button">Approve</button><button class="btn btn-outline" data-ord-act="reject" data-id="' + esc(o.id) + '" type="button">Reject</button></div>';
+                return '<tr><td><code>' + esc(o.orderRef) + '</code></td><td><strong>' + esc(o.workspaceName) + '</strong><div style="font-size:0.78rem;color:var(--muted);">' + esc(o.ownerEmail) + '</div></td><td>' + esc(o.planName) + ' (' + esc(o.billingPeriod) + ')</td><td>&#8377;' + Number(o.amountInr || 0) + '</td><td><code>' + esc(o.bankReference || '-') + '</code></td><td><span class="badge">' + esc(stLabel) + '</span></td><td>' + actHtml + '</td></tr>';
+              }).join('')
+            : '<tr><td colspan="7" style="color:var(--muted);">No payment orders yet.</td></tr>';
+        }
         const pData = await pRes.json();
         const listEl = document.getElementById('plansList');
         const items = pData.plans || [];
@@ -459,6 +509,43 @@ export function renderAdminPlansHtml(nonce: string): string {
         document.getElementById('pSendLimit').value = 5000;
         document.getElementById('pRecvLimit').value = 5000;
         renderLivePreview();
+      });
+
+      document.getElementById('upiSettingsForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const msg = document.getElementById('upiSettingsMsg');
+        const res = await api('/api/saas/admin/upi-settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            upiId: document.getElementById('upiIdInput').value.trim(),
+            payeeName: document.getElementById('upiPayeeInput').value.trim(),
+            instructions: document.getElementById('upiNoteInput').value.trim()
+          })
+        });
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { msg.style.color = '#fca5a5'; msg.textContent = d.message || 'Failed to save UPI settings.'; return; }
+        msg.style.color = '#34d399';
+        msg.textContent = 'UPI settings saved: ' + d.upiId;
+      });
+
+      document.getElementById('btnReloadOrders').addEventListener('click', loadAll);
+
+      document.getElementById('ordersAdminBody').addEventListener('click', async function (ev) {
+        var btn = ev.target.closest('button[data-ord-act]');
+        if (!btn) return;
+        var act = btn.getAttribute('data-ord-act');
+        var id = btn.getAttribute('data-id');
+        var msg = document.getElementById('ordersAdminMsg');
+        if (act === 'reject' && !confirm('Reject this payment order?')) return;
+        var res = await api('/api/saas/admin/orders/' + encodeURIComponent(id) + '/' + act, {
+          method: 'POST',
+          body: JSON.stringify({})
+        });
+        var d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { msg.style.color = '#fca5a5'; msg.textContent = d.message || 'Action failed.'; return; }
+        msg.style.color = '#34d399';
+        msg.textContent = act === 'approve' ? ('Approved & Activated: ' + d.orderRef) : ('Rejected: ' + d.orderRef);
+        loadAll();
       });
 
       document.getElementById('authForm').addEventListener('submit', async function (ev) {

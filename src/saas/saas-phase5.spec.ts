@@ -40,7 +40,7 @@ describe('WhatsMsg SaaS Phase 5 Verification', () => {
     expect(errors.some(e => e.includes('bulk_messaging'))).toBe(true);
   });
 
-  it('enforces HMAC signature, exact amount, OBSERVED_SUCCESS activation, and idempotent webhook retry', async () => {
+  it('enforces UPI validation, UTR submission, manual admin approval, and idempotent re-approval', async () => {
     const order = {
       id: 'ord-1',
       workspaceId: 'ws-a',
@@ -48,12 +48,12 @@ describe('WhatsMsg SaaS Phase 5 Verification', () => {
       planId: 'plan-starter',
       planVersionId: 'ver-1',
       orderRef: 'WMSG-TEST-001',
-      gatewayPaymentId: 'pay-1',
+      gatewayPaymentId: null as string | null,
       amountInr: 999,
       amountPaise: '99900',
       currency: 'INR',
       status: SaasPaymentOrderStatus.PENDING,
-      gatewayStatus: 'INITIATED',
+      gatewayStatus: 'AWAITING_PAYMENT',
       bankReference: null as string | null,
       paidAt: null as Date | null,
       webhookPayloadJson: null as Record<string, unknown> | null,
@@ -68,6 +68,12 @@ describe('WhatsMsg SaaS Phase 5 Verification', () => {
       expiresAt: null as Date | null,
       quotaAnchorDay: 14,
       lastOrderId: 'ord-1',
+    };
+    const settingsRow: { id: string; upiId: string; payeeName: string; instructions: string } = {
+      id: 'default',
+      upiId: '',
+      payeeName: 'WhatsMsg',
+      instructions: '',
     };
 
     const billing = new SaasBillingService(
@@ -84,41 +90,42 @@ describe('WhatsMsg SaaS Phase 5 Verification', () => {
       { findOne: jest.fn() } as never,
       { findOne: jest.fn() } as never,
       {
+        findOne: jest.fn().mockResolvedValue(settingsRow),
+        create: jest.fn().mockImplementation(x => x),
+        save: jest.fn().mockImplementation(async r => Object.assign(settingsRow, r)),
+      } as never,
+      {
         findOne: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockImplementation(x => x),
         save: jest.fn().mockResolvedValue({}),
       } as never,
     );
 
-    // 1. Invalid HMAC rejected
-    await expect(
-      billing.handleYoupiWebhook('{"orderId":"WMSG-TEST-001"}', 'bad-sig', { orderId: 'WMSG-TEST-001' }),
-    ).rejects.toThrow(UnauthorizedException);
+    // 1. Invalid UPI ID rejected
+    await expect(billing.updateUpiSettings({ upiId: 'invalid-upi' })).rejects.toThrow(BadRequestException);
 
-    // 2. Wrong amount rejected
-    const badAmt = { orderId: 'WMSG-TEST-001', status: 'OBSERVED_SUCCESS', amountPaise: 100, currency: 'INR' };
-    const badSigned = signPayload(badAmt);
-    await expect(billing.handleYoupiWebhook(badSigned.raw, badSigned.sig, badAmt)).rejects.toThrow(BadRequestException);
+    // 2. Valid UPI ID saved
+    const savedUpi = await billing.updateUpiSettings({ upiId: 'whatsmsg@ybl', payeeName: 'WhatsMsg' });
+    expect(savedUpi.upiId).toBe('whatsmsg@ybl');
+
+    // 3. Invalid UTR rejected
+    await expect(billing.submitUtr('ws-a', 'WMSG-TEST-001', '12')).rejects.toThrow(BadRequestException);
+
+    // 4. Valid UTR recorded
+    const utrRes = await billing.submitUtr('ws-a', 'WMSG-TEST-001', '432198765432');
+    expect(utrRes.gatewayStatus).toBe('UTR_SUBMITTED');
+    expect(order.bankReference).toBe('432198765432');
     expect(sub.status).toBe(SaasSubscriptionStatus.PENDING_PAYMENT);
 
-    // 3. Valid OBSERVED_SUCCESS activates once
-    const goodBody = {
-      orderId: 'WMSG-TEST-001',
-      status: 'OBSERVED_SUCCESS',
-      amountPaise: 99900,
-      currency: 'INR',
-      utr: '634712345678',
-    };
-    const goodSigned = signPayload(goodBody);
-    const first = await billing.handleYoupiWebhook(goodSigned.raw, goodSigned.sig, goodBody);
+    // 5. Admin approves order -> activates subscription
+    const first = await billing.approveOrder('ord-1', 'Verified in bank');
     expect(first.activated).toBe(true);
     expect(sub.status).toBe(SaasSubscriptionStatus.ACTIVE);
-    expect(sub.planVersionId).toBe('ver-1');
+    expect(order.status).toBe(SaasPaymentOrderStatus.RECONCILED);
 
-    // 4. Duplicate webhook does not reactivate
-    const second = await billing.handleYoupiWebhook(goodSigned.raw, goodSigned.sig, goodBody);
+    // 6. Duplicate approval is idempotent
+    const second = await billing.approveOrder('ord-1');
     expect(second.duplicate).toBe(true);
-    expect(second.activated).toBe(false);
   });
 
   it('enforces workspace isolation, OFF feature block, device cap, and monthly cycle on yearly plans', async () => {
