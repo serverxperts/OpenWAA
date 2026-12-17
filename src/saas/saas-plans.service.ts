@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SaasBillingPeriod, SaasPlan } from './entities/saas-plan.entity';
 import { SaasPlanVersion, SaasPlanVersionStatus } from './entities/saas-plan-version.entity';
-import { SaasSubscription } from './entities/saas-subscription.entity';
+import { SaasSubscription, SaasSubscriptionStatus } from './entities/saas-subscription.entity';
 import { SaasWorkspace } from './entities/saas-workspace.entity';
 import { SaasUser } from './entities/saas-user.entity';
 import {
@@ -261,6 +261,69 @@ export class SaasPlansService {
     await this.planRepo.save(plan);
 
     return { plan, publishedVersion: draft };
+  }
+
+  async deletePlan(planId: string) {
+    const plan = await this.planRepo.findOne({ where: { id: planId } });
+    if (!plan) {
+      throw new NotFoundException('Plan not found.');
+    }
+    const usedCount = await this.subRepo.count({ where: { planId } });
+    if (usedCount > 0) {
+      throw new BadRequestException(
+        'Cannot delete this plan because customer subscriptions reference it. Uncheck "Visible on Public Pricing" and save/publish to hide it instead.',
+      );
+    }
+    await this.versionRepo.delete({ planId });
+    await this.planRepo.delete({ id: planId });
+    return { deleted: true, id: planId, name: plan.name };
+  }
+
+  async changeSubscriptionPlan(subscriptionId: string, planId: string, resetValidity = false) {
+    const sub = await this.subRepo.findOne({ where: { id: subscriptionId } });
+    if (!sub) {
+      throw new NotFoundException('Subscription not found.');
+    }
+    const plan = await this.planRepo.findOne({ where: { id: planId } });
+    if (!plan) {
+      throw new NotFoundException('Target plan not found.');
+    }
+    let targetVersion = plan.currentPublishedVersionId
+      ? await this.versionRepo.findOne({ where: { id: plan.currentPublishedVersionId } })
+      : null;
+    if (!targetVersion) {
+      targetVersion = await this.versionRepo.findOne({
+        where: { planId: plan.id, status: SaasPlanVersionStatus.PUBLISHED },
+        order: { versionNumber: 'DESC' },
+      });
+    }
+    if (!targetVersion) {
+      throw new BadRequestException('Target plan must have a published version before assigning to a customer.');
+    }
+
+    sub.planId = plan.id;
+    sub.planVersionId = targetVersion.id;
+
+    if (sub.status !== SaasSubscriptionStatus.ACTIVE || !sub.expiresAt || resetValidity) {
+      const now = new Date();
+      const durationDays = plan.billingPeriod === SaasBillingPeriod.YEARLY ? 365 : 30;
+      sub.status = SaasSubscriptionStatus.ACTIVE;
+      sub.startsAt = sub.startsAt || now;
+      sub.expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
+      sub.quotaAnchorDay = sub.quotaAnchorDay || now.getUTCDate();
+    }
+
+    await this.subRepo.save(sub);
+    return {
+      updated: true,
+      subscriptionId: sub.id,
+      planId: plan.id,
+      planName: plan.name,
+      planVersionId: targetVersion.id,
+      versionNumber: targetVersion.versionNumber,
+      status: sub.status,
+      expiresAt: sub.expiresAt,
+    };
   }
 
   async listCustomerSubscriptions() {

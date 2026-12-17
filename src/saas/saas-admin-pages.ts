@@ -232,9 +232,10 @@ export function renderAdminPlansHtml(nonce: string): string {
         <section class="card" style="margin-top:20px;overflow-x:auto;">
           <h3 style="margin:0 0 12px;">Customer Subscriptions &amp; Plan Versions</h3>
           <table>
-            <thead><tr><th>Workspace</th><th>Customer</th><th>Plan</th><th>Version</th><th>Status</th><th>Expires</th></tr></thead>
-            <tbody id="subsBody"><tr><td colspan="6" style="color:var(--muted);">Loading...</td></tr></tbody>
+            <thead><tr><th>Workspace</th><th>Customer</th><th>Plan</th><th>Version</th><th>Status</th><th>Expires</th><th>Change Plan</th></tr></thead>
+            <tbody id="subsBody"><tr><td colspan="7" style="color:var(--muted);">Loading...</td></tr></tbody>
           </table>
+          <div id="subsMsg" style="margin-top:10px;font-size:0.86rem;"></div>
         </section>
       </div>
     </main>
@@ -466,22 +467,89 @@ export function renderAdminPlansHtml(nonce: string): string {
           const pub = it.publishedVersion ? ('v' + it.publishedVersion.versionNumber + ' Published') : 'Not Published';
           const dr = it.draftVersion ? ('v' + it.draftVersion.versionNumber + ' Draft') : '';
           row.innerHTML = '<div><strong>' + esc(it.plan.name) + '</strong> <span class="badge">' + esc(pub) + '</span> ' + (dr ? '<span class="badge badge-warn">' + esc(dr) + '</span>' : '') + '</div>';
+          const acts = document.createElement('div');
+          acts.style.cssText = 'display:flex;gap:6px;align-items:center;';
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'btn btn-outline';
           btn.textContent = 'Edit';
           btn.addEventListener('click', function () { loadPlanIntoForm(it); });
-          row.appendChild(btn);
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-outline';
+          delBtn.style.cssText = 'color:#e5484d;border-color:rgba(229,72,77,0.35);';
+          delBtn.textContent = 'Delete';
+          delBtn.addEventListener('click', async function () {
+            if (!confirm('Delete plan "' + it.plan.name + '"?')) return;
+            const dRes = await api('/api/saas/admin/plans/' + encodeURIComponent(it.plan.id), { method: 'DELETE' });
+            const dData = await dRes.json().catch(function () { return {}; });
+            const msgEl = document.getElementById('formMsg');
+            if (!dRes.ok) {
+              msgEl.style.color = '#fca5a5';
+              msgEl.textContent = dData.message || 'Could not delete plan.';
+              return;
+            }
+            msgEl.style.color = '#34d399';
+            msgEl.textContent = 'Deleted plan: ' + it.plan.name;
+            loadAll();
+          });
+          acts.appendChild(btn);
+          acts.appendChild(delBtn);
+          row.appendChild(acts);
           listEl.appendChild(row);
         });
 
         const sData = await sRes.json();
         const subs = sData.subscriptions || [];
+        const publishedPlans = plans.filter(function (p) {
+          return Boolean(p.publishedVersion || p.currentPublishedVersionId);
+        });
         document.getElementById('subsBody').innerHTML = subs.length
           ? subs.map(function (s) {
-              return '<tr><td>' + esc(s.workspace ? s.workspace.name : '-') + '</td><td>' + esc(s.customer ? s.customer.email : '-') + '</td><td>' + esc(s.plan ? s.plan.name : '-') + '</td><td>v' + esc(s.planVersion ? s.planVersion.versionNumber : '-') + '</td><td><span class="badge">' + esc(s.status) + '</span></td><td>' + (s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '-') + '</td></tr>';
+              const curPlanId = s.plan ? s.plan.id : '';
+              const optionsHtml = publishedPlans.length
+                ? publishedPlans.map(function (p) {
+                    const sel = p.id === curPlanId ? ' selected' : '';
+                    const price = p.publishedVersion ? ' (INR ' + p.publishedVersion.priceInr + '/' + p.billingPeriod + ')' : '';
+                    return '<option value="' + esc(p.id) + '"' + sel + '>' + esc(p.name + price) + '</option>';
+                  }).join('')
+                : '<option value="">No published plans</option>';
+              return '<tr><td>' + esc(s.workspace ? s.workspace.name : '-') + '</td><td>' + esc(s.customer ? s.customer.email : '-') + '</td><td>' + esc(s.plan ? s.plan.name : '-') + '</td><td>v' + esc(s.planVersion ? s.planVersion.versionNumber : '-') + '</td><td><span class="badge">' + esc(s.status) + '</span></td><td>' + (s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '-') + '</td><td><div style="display:flex;gap:6px;align-items:center;"><select class="sub-plan-select" data-sub-id="' + esc(s.subscriptionId) + '" data-cur-plan="' + esc(curPlanId) + '" style="min-width:170px;padding:6px 8px;font-size:0.82rem;">' + optionsHtml + '</select><button type="button" class="btn btn-secondary btn-sm sub-plan-save" data-sub-id="' + esc(s.subscriptionId) + '">Change</button></div></td></tr>';
             }).join('')
-          : '<tr><td colspan="6" style="color:var(--muted);">No customer subscriptions yet.</td></tr>';
+          : '<tr><td colspan="7" style="color:var(--muted);">No customer subscriptions yet.</td></tr>';
+
+        document.querySelectorAll('.sub-plan-save').forEach(function (btn) {
+          btn.addEventListener('click', async function () {
+            const subId = btn.getAttribute('data-sub-id');
+            const sel = document.querySelector('.sub-plan-select[data-sub-id="' + subId + '"]');
+            const msgEl = document.getElementById('subsMsg');
+            const planId = sel ? sel.value : '';
+            if (!planId) {
+              msgEl.style.color = '#fca5a5';
+              msgEl.textContent = 'Select a published plan first.';
+              return;
+            }
+            const planLabel = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : 'selected plan';
+            if (!confirm('Change customer subscription to "' + planLabel + '"?')) return;
+            btn.disabled = true;
+            msgEl.style.color = 'var(--muted)';
+            msgEl.textContent = 'Updating customer plan...';
+            const res = await api('/api/saas/admin/subscriptions/' + encodeURIComponent(subId) + '/plan', {
+              method: 'PUT',
+              body: JSON.stringify({ planId: planId }),
+            });
+            const d = await res.json().catch(function () { return {}; });
+            btn.disabled = false;
+            if (!res.ok) {
+              msgEl.style.color = '#fca5a5';
+              msgEl.textContent = d.message || 'Failed to change plan.';
+              return;
+            }
+            msgEl.style.color = '#34d399';
+            msgEl.textContent = 'Updated subscription to ' + (d.planName || 'new plan') + ' (v' + (d.versionNumber || '?') + ').';
+            await loadAll();
+          });
+        });
         return true;
       }
 

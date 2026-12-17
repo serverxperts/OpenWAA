@@ -898,6 +898,13 @@ export function renderCustomerPortalHtml(nonce: string): string {
     .msg-in { align-self: flex-start; background: var(--raised-bg); color: var(--ink); border-bottom-left-radius: 4px; }
     .msg-out { align-self: flex-end; background: rgba(76,195,138,0.16); border: 1px solid rgba(76,195,138,0.24); color: var(--ink); border-bottom-right-radius: 4px; }
     .msg-ts { font-size: 0.68rem; color: var(--muted); margin-top: 4px; text-align: right; }
+    .chat-list-scroll, .msg-scroll { scrollbar-width: thin; scrollbar-color: #3a3a3e transparent; }
+    .chat-list-scroll::-webkit-scrollbar, .msg-scroll::-webkit-scrollbar { width: 6px; }
+    .chat-list-scroll::-webkit-scrollbar-track, .msg-scroll::-webkit-scrollbar-track { background: transparent; }
+    .chat-list-scroll::-webkit-scrollbar-thumb, .msg-scroll::-webkit-scrollbar-thumb { background: #3a3a3e; border-radius: 999px; }
+    .chat-filters { display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    .chat-flt { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 0.74rem; cursor: pointer; }
+    .chat-flt.active { background: var(--raised-bg); color: var(--ink); border-color: rgba(237,237,237,0.2); }
     @media (max-width: 900px) { .chat-shell { grid-template-columns: 1fr; height: auto; } .chat-pane { min-height: 360px; max-height: 460px; } }
     .backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 35; }
     @media (max-width: 960px) {
@@ -1150,6 +1157,11 @@ export function renderCustomerPortalHtml(nonce: string): string {
             <div class="chat-pane">
               <div class="chat-pane-head">
                 <input id="chatSearchInput" type="search" placeholder="Search conversations..." style="height:34px;padding:0 12px;font-size:0.84rem;" />
+              </div>
+              <div class="chat-filters">
+                <button type="button" class="chat-flt active" data-cflt="all">All</button>
+                <button type="button" class="chat-flt" data-cflt="direct">Direct</button>
+                <button type="button" class="chat-flt" data-cflt="group">Groups</button>
               </div>
               <div id="chatListBox" class="chat-list-scroll">
                 <div style="color:var(--muted);font-size:0.86rem;padding:12px;">Loading conversations...</div>
@@ -1448,6 +1460,7 @@ export function renderCustomerPortalHtml(nonce: string): string {
 
       let activeChatId = null;
       let loadedChats = [];
+      let chatFilter = 'all';
 
       function fmtMsgTime(ts) {
         if (!ts) return '';
@@ -1463,6 +1476,8 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const filtered = loadedChats.filter(function (c) {
           var cid = String(c.id || c.chatId || '').toLowerCase();
           var name = String(c.name || c.pushName || '').toLowerCase();
+          if (chatFilter === 'direct' && (cid.endsWith('@g.us') || cid.endsWith('@newsletter'))) return false;
+          if (chatFilter === 'group' && !cid.endsWith('@g.us')) return false;
           return !q || cid.includes(q) || name.includes(q);
         });
         box.innerHTML = filtered.length ? filtered.map(function (c) {
@@ -1516,16 +1531,23 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const d = await res.json().catch(function () { return {}; });
         const msgs = d.messages || [];
         box.innerHTML = msgs.length ? msgs.map(function (m) {
-          var fromMe = Boolean(m.fromMe);
-          var txt = m.body || m.text || m.caption || '[Media]';
-          var ts = fmtMsgTime(m.timestamp);
+          var fromMe = m.fromMe !== undefined ? Boolean(m.fromMe) : (m.direction === 'outgoing');
+          var txt = m.body || m.text || m.caption || (m.type && m.type !== 'text' ? '[' + m.type + ']' : '[Media]');
+          var ts = fmtMsgTime(m.timestamp || m.createdAt);
           return '<div class="msg-bubble ' + (fromMe ? 'msg-out' : 'msg-in') + '"><div>' + esc(txt) + '</div>' + (ts ? '<div class="msg-ts">' + esc(ts) + '</div>' : '') + '</div>';
-        }).join('') : '<div style="color:var(--muted);font-size:0.84rem;margin:auto;">No recent messages in this chat.</div>';
+        }).join('') : '<div style="color:var(--muted);font-size:0.84rem;margin:auto;">No messages stored for this chat yet. Send a message below to start!</div>';
         box.scrollTop = box.scrollHeight;
       }
 
       document.getElementById('chatDevSelect').addEventListener('change', loadChats);
       document.getElementById('chatSearchInput').addEventListener('input', renderChatList);
+      document.querySelectorAll('.chat-flt').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          chatFilter = btn.getAttribute('data-cflt') || 'all';
+          document.querySelectorAll('.chat-flt').forEach(function (b) { b.classList.toggle('active', b === btn); });
+          renderChatList();
+        });
+      });
       document.getElementById('btnRefreshThread').addEventListener('click', function () {
         if (activeChatId) openChat(activeChatId, document.getElementById('chatThreadTitle').textContent);
       });

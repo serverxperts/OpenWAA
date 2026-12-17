@@ -274,8 +274,13 @@ export class SaasPortalController {
     await this.enforcement.getActiveEntitlement(workspaceId);
     await this.enforcement.assertFeatureEnabled(workspaceId, 'chats');
     await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
-    const messages = await this.messageService.getChatHistory(sessionId, chatId, 30);
-    return { messages };
+    const dbRes = await this.messageService.getMessages(sessionId, { chatId, limit: 50 }).catch(() => null);
+    const dbMsgs = Array.isArray(dbRes?.messages) ? dbRes.messages : [];
+    if (dbMsgs.length > 0) {
+      return { messages: [...dbMsgs].reverse() };
+    }
+    const liveMsgs = await this.messageService.getChatHistory(sessionId, chatId, 30).catch(() => []);
+    return { messages: liveMsgs };
   }
 
   @Get('sessions/:sessionId/check-number')

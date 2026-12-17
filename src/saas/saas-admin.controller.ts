@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { CapabilityAgnostic, RequireRole } from '../modules/auth/decorators/auth.decorators';
 import { ApiKeyRole } from '../modules/auth/entities/api-key.entity';
 import { SaasPlansService, type SavePlanDto } from './saas-plans.service';
@@ -44,10 +44,26 @@ export class SaasAdminController {
     return this.plansService.publishPlan(id, body?.isPublic !== false);
   }
 
+  @Delete('plans/:id')
+  async deletePlan(@Param('id') id: string) {
+    return this.plansService.deletePlan(id);
+  }
+
   @Get('subscriptions')
   async listSubscriptions() {
     const subscriptions = await this.plansService.listCustomerSubscriptions();
     return { subscriptions };
+  }
+
+  @Put('subscriptions/:id/plan')
+  async changeSubscriptionPlan(
+    @Param('id') id: string,
+    @Body() body: { planId?: string; resetValidity?: boolean },
+  ) {
+    if (!body?.planId) {
+      throw new BadRequestException('planId is required.');
+    }
+    return this.plansService.changeSubscriptionPlan(id, body.planId, Boolean(body.resetValidity));
   }
 
   @Get('upi-settings')
