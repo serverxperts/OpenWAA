@@ -23,6 +23,8 @@ import { SaasBillingService } from './saas-billing.service';
 import { SessionModule } from '../modules/session/session.module';
 import { MessageModule } from '../modules/message/message.module';
 import { WebhookModule } from '../modules/webhook/webhook.module';
+import { ContactModule } from '../modules/contact/contact.module';
+import { TemplateModule } from '../modules/template/template.module';
 
 @Global()
 @Module({
@@ -30,6 +32,8 @@ import { WebhookModule } from '../modules/webhook/webhook.module';
     forwardRef(() => SessionModule),
     forwardRef(() => MessageModule),
     forwardRef(() => WebhookModule),
+    forwardRef(() => ContactModule),
+    forwardRef(() => TemplateModule),
     TypeOrmModule.forFeature(
       [
         SaasWorkspace,

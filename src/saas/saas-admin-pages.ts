@@ -12,34 +12,34 @@ export function renderAdminPlansHtml(nonce: string): string {
   <title>Plans | WhatsMsg</title>
   <style nonce="${n}">
     :root {
-      --bg: #0f172a;
-      --sidebar: #111827;
-      --card: #162032;
-      --inp: #0f172a;
-      --border: rgba(148, 163, 184, 0.14);
-      --ink: #f1f5f9;
-      --muted: #94a3b8;
-      --brand: #10b981;
-      --brand-soft: rgba(16, 185, 129, 0.14);
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      --bg: #141415;
+      --sidebar: #0f0f10;
+      --card: #19191b;
+      --inp: #232325;
+      --border: rgba(237, 237, 237, 0.08);
+      --ink: #ededed;
+      --muted: #85858b;
+      --brand: #4cc38a;
+      --brand-soft: rgba(76, 195, 138, 0.12);
+      --warn: #e5a93b;
+      --danger: #e5484d;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow-x: hidden; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
     a { color: inherit; text-decoration: none; }
     .shell { display: flex; min-height: 100vh; }
-    .sidebar { width: 240px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border); padding: 18px 12px; display: flex; flex-direction: column; justify-content: space-between; }
-    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
-    .brand img { width: 30px; height: 30px; border-radius: 8px; }
-    .brand-name { font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em; }
+    .sidebar { width: 240px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border); padding: 16px 12px; display: flex; flex-direction: column; justify-content: space-between; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 16px; }
+    .brand img { width: 30px; height: 30px; border-radius: 7px; }
+    .brand-name { font-weight: 600; font-size: 1rem; letter-spacing: -0.02em; }
     .brand-ver { font-size: 0.72rem; color: var(--muted); display: block; }
     .nav { display: grid; gap: 4px; }
-    .nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; font-size: 0.9rem; color: var(--muted); font-weight: 500; transition: 0.15s ease; }
-    .nav-item:hover { background: rgba(255,255,255,0.04); color: var(--ink); }
-    .nav-item.active { background: var(--brand-soft); color: #34d399; font-weight: 600; }
-    .main { flex: 1; min-width: 0; padding: 26px 28px; }
+    .nav-item { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; font-size: 0.88rem; color: #a1a1a6; font-weight: 500; transition: 0.15s ease; }
+    .nav-item:hover { background: rgba(237,237,237,0.04); color: var(--ink); }
+    .nav-item.active { background: var(--inp); color: var(--ink); }
+    .main { flex: 1; min-width: 0; padding: 24px 28px; }
     .page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
-    .page-head h1 { margin: 0; font-size: 1.55rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .page-head h1 { margin: 0; font-size: 1.5rem; font-weight: 500; display: flex; align-items: center; gap: 10px; }
     .page-sub { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; }
     .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; min-width: 0; }
@@ -120,10 +120,16 @@ export function renderAdminPlansHtml(nonce: string): string {
       <div id="builderApp" style="display:none;">
         <div class="grid">
           <section class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-              <h2 id="formTitle" style="margin:0;font-size:1.15rem;">Create New Plan</h2>
-              <button id="btnResetForm" class="btn btn-outline" type="button">+ New Plan</button>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+              <h2 id="formTitle" style="margin:0;font-size:1.15rem;font-weight:500;">Create new plan</h2>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-outline" data-preset="starter" type="button" style="height:30px;padding:0 10px;font-size:0.78rem;">Preset: Starter</button>
+                <button class="btn btn-outline" data-preset="pro" type="button" style="height:30px;padding:0 10px;font-size:0.78rem;">Preset: Pro</button>
+                <button class="btn btn-outline" data-preset="business" type="button" style="height:30px;padding:0 10px;font-size:0.78rem;">Preset: Business</button>
+                <button id="btnResetForm" class="btn btn-outline" type="button" style="height:30px;padding:0 10px;font-size:0.78rem;">+ Blank</button>
+              </div>
             </div>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:0.84rem;">Set price, device slots, and which workspace tabs/APIs this plan unlocks. Click <strong>Publish Plan</strong> to make it live for customers.</p>
             <input id="editPlanId" type="hidden" />
             <div class="row-2">
               <div class="field"><label for="pName">Plan Name</label><input id="pName" placeholder="Starter Monthly" required /></div>
@@ -178,6 +184,15 @@ export function renderAdminPlansHtml(nonce: string): string {
           </section>
 
           <aside style="display:grid;gap:20px;align-content:start;">
+            <div class="card">
+              <h3 style="margin:0 0 8px;font-size:0.98rem;font-weight:500;">How plans work</h3>
+              <ol style="margin:0;padding-left:18px;color:var(--muted);font-size:0.84rem;display:grid;gap:6px;">
+                <li><strong>Pick limits &amp; features:</strong> Devices = max WhatsApp numbers a customer can pair. Features control which tabs &amp; APIs unlock in <code>/portal</code>.</li>
+                <li><strong>Save Draft &amp; Publish:</strong> Only <em>Published</em> + <em>Visible</em> plans appear on the landing page and customer portal.</li>
+                <li><strong>Manual UPI Approval:</strong> Customers scan your UPI QR, submit their UTR, and you click <em>Approve</em> below to activate their workspace.</li>
+              </ol>
+            </div>
+
             <div class="card">
               <h3 style="margin:0 0 10px;">Live Pricing Card Preview</h3>
               <div id="previewCard" style="background:var(--inp);border:1px solid var(--border);border-radius:10px;padding:16px;"></div>
@@ -314,9 +329,20 @@ export function renderAdminPlansHtml(nonce: string): string {
           + '</div>';
       }
 
+      const FEATURE_HINTS = {
+        api_access: { label: 'REST API & Message Tester', hint: 'Unlocks x-api-key, Send/Receive quotas, Number Checker & Tester' },
+        webhooks: { label: 'Webhooks', hint: 'Real-time HTTP callbacks for incoming messages & status updates' },
+        templates: { label: 'Message Templates', hint: 'Save and reuse message templates in customer portal' },
+        automation: { label: 'Automation Rules', hint: 'Auto-replies and scheduled workflow rules' },
+        chats: { label: 'Live Chats Inbox', hint: 'View conversations and reply directly from /portal' },
+        analytics: { label: 'Usage Analytics', hint: 'Show message volume charts and per-device stats' },
+        plugins: { label: 'Plugins Access', hint: 'Allow approved plugins toggled below' }
+      };
+
       function buildSwitches() {
         document.getElementById('featureSwitches').innerHTML = (catalog.features || []).map(function (k) {
-          return '<label class="sw"><input type="checkbox" data-feat="' + esc(k) + '"' + (k === 'api_access' ? ' checked' : '') + ' /> ' + esc(k) + '</label>';
+          var meta = FEATURE_HINTS[k] || { label: k, hint: '' };
+          return '<label class="sw" style="flex-direction:column;align-items:flex-start;gap:2px;"><span style="display:flex;align-items:center;gap:8px;font-weight:500;"><input type="checkbox" data-feat="' + esc(k) + '"' + (k === 'api_access' ? ' checked' : '') + ' /> ' + esc(meta.label) + '</span>' + (meta.hint ? '<span style="font-size:0.74rem;color:var(--muted);padding-left:22px;">' + esc(meta.hint) + '</span>' : '') + '</label>';
         }).join('');
         document.getElementById('pluginSwitches').innerHTML = (catalog.plugins || []).map(function (p) {
           return '<label class="sw"><input type="checkbox" data-plug="' + esc(p.id) + '" /> ' + esc(p.name) + '</label>';
@@ -326,6 +352,38 @@ export function renderAdminPlansHtml(nonce: string): string {
           el.addEventListener('input', renderLivePreview);
         });
       }
+
+      document.querySelectorAll('button[data-preset]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var p = btn.getAttribute('data-preset');
+          var presets = {
+            starter: { name: 'Starter', slug: 'starter-monthly', price: 499, desc: '1 WhatsApp device with REST API and webhooks', dev: 1, send: 2000, recv: 2000, bulk: false, cap: 0, feats: ['api_access', 'webhooks', 'analytics'] },
+            pro: { name: 'Pro', slug: 'pro-monthly', price: 1499, desc: '3 devices, live Chats inbox, templates & bulk', dev: 3, send: 10000, recv: 10000, bulk: true, cap: 200, feats: ['api_access', 'webhooks', 'chats', 'templates', 'analytics'] },
+            business: { name: 'Business Unlimited', slug: 'business-monthly', price: 3999, desc: '10 devices, unlimited API messaging & plugins', dev: 10, send: -1, recv: -1, bulk: true, cap: 1000, feats: ['api_access', 'webhooks', 'chats', 'templates', 'automation', 'analytics', 'plugins'] }
+          };
+          var cfg = presets[p];
+          if (!cfg) return;
+          document.getElementById('editPlanId').value = '';
+          document.getElementById('formTitle').textContent = 'Create new plan (' + cfg.name + ')';
+          document.getElementById('pSlug').disabled = false;
+          document.getElementById('pPeriod').disabled = false;
+          document.getElementById('pName').value = cfg.name;
+          document.getElementById('pSlug').value = cfg.slug;
+          document.getElementById('pPeriod').value = 'monthly';
+          document.getElementById('pPrice').value = cfg.price;
+          document.getElementById('pDesc').value = cfg.desc;
+          document.getElementById('pDevLimit').value = cfg.dev;
+          document.getElementById('pBulkOn').checked = cfg.bulk;
+          document.getElementById('pBulkCap').value = cfg.cap;
+          document.getElementById('pPublic').checked = true;
+          document.getElementById('pSendUnlimited').checked = cfg.send < 0;
+          document.getElementById('pRecvUnlimited').checked = cfg.recv < 0;
+          document.getElementById('pSendLimit').value = cfg.send < 0 ? 0 : cfg.send;
+          document.getElementById('pRecvLimit').value = cfg.recv < 0 ? 0 : cfg.recv;
+          document.querySelectorAll('[data-feat]').forEach(function (el) { el.checked = cfg.feats.includes(el.getAttribute('data-feat')); });
+          renderLivePreview();
+        });
+      });
 
       function loadPlanIntoForm(item) {
         const p = item.plan;

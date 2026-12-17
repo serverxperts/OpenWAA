@@ -1,14 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Req,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Request } from 'express';
 import { Repository } from 'typeorm';
@@ -17,6 +7,8 @@ import { Session } from '../modules/session/entities/session.entity';
 import { SessionService } from '../modules/session/session.service';
 import { MessageService } from '../modules/message/message.service';
 import { WebhookService } from '../modules/webhook/webhook.service';
+import { ContactService } from '../modules/contact/contact.service';
+import { TemplateService } from '../modules/template/template.service';
 import type { CreateWebhookDto } from '../modules/webhook/dto/webhook.dto';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasEnforcementService } from './saas-enforcement.service';
@@ -31,6 +23,8 @@ export class SaasPortalController {
     private readonly sessionService: SessionService,
     private readonly messageService: MessageService,
     private readonly webhookService: WebhookService,
+    private readonly contactService: ContactService,
+    private readonly templateService: TemplateService,
     @InjectRepository(Session, 'data')
     private readonly sessionRepo: Repository<Session>,
   ) {}
@@ -59,6 +53,7 @@ export class SaasPortalController {
         phoneNumber: s.phone || null,
         pushName: s.pushName || null,
         createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
       })),
     };
   }
@@ -100,6 +95,22 @@ export class SaasPortalController {
     const { workspaceId } = this.requireUser(req);
     await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
     const session = await this.sessionService.stop(sessionId);
+    return { id: session.id, status: session.status };
+  }
+
+  @Post('sessions/:sessionId/logout')
+  async logoutSession(@Req() req: Request, @Param('sessionId') sessionId: string) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const session = await this.sessionService.logout(sessionId);
+    return { id: session.id, status: session.status };
+  }
+
+  @Post('sessions/:sessionId/force-kill')
+  async forceKillSession(@Req() req: Request, @Param('sessionId') sessionId: string) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const session = await this.sessionService.forceKill(sessionId);
     return { id: session.id, status: session.status };
   }
 
@@ -240,6 +251,89 @@ export class SaasPortalController {
     const { workspaceId } = this.requireUser(req);
     await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
     await this.webhookService.delete(sessionId, webhookId);
+    return { deleted: true };
+  }
+
+  @Get('sessions/:sessionId/chats')
+  async listChats(@Req() req: Request, @Param('sessionId') sessionId: string) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.getActiveEntitlement(workspaceId);
+    await this.enforcement.assertFeatureEnabled(workspaceId, 'chats');
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const chats = await this.sessionService.getChats(sessionId, { limit: 30 });
+    return { chats };
+  }
+
+  @Get('sessions/:sessionId/chats/:chatId/messages')
+  async getChatMessages(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Param('chatId') chatId: string,
+  ) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.getActiveEntitlement(workspaceId);
+    await this.enforcement.assertFeatureEnabled(workspaceId, 'chats');
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const messages = await this.messageService.getChatHistory(sessionId, chatId, 30);
+    return { messages };
+  }
+
+  @Get('sessions/:sessionId/check-number')
+  async checkNumber(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Query('number') number: string,
+  ) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.getActiveEntitlement(workspaceId);
+    await this.enforcement.assertFeatureEnabled(workspaceId, 'api_access');
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const num = String(number || '').replace(/[^\d]/g, '');
+    if (!num || num.length < 7) {
+      throw new BadRequestException('Enter a valid phone number with country code.');
+    }
+    const whatsappId = await this.contactService.getNumberId(sessionId, num);
+    return { number: num, exists: whatsappId !== null, whatsappId };
+  }
+
+  @Get('sessions/:sessionId/templates')
+  async listTemplates(@Req() req: Request, @Param('sessionId') sessionId: string) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.getActiveEntitlement(workspaceId);
+    await this.enforcement.assertFeatureEnabled(workspaceId, 'templates');
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const templates = await this.templateService.findBySession(sessionId);
+    return { templates };
+  }
+
+  @Post('sessions/:sessionId/templates')
+  async createTemplate(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Body() body: { name?: string; body?: string },
+  ) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.getActiveEntitlement(workspaceId);
+    await this.enforcement.assertFeatureEnabled(workspaceId, 'templates');
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    const name = String(body?.name || '').trim();
+    const content = String(body?.body || '').trim();
+    if (!name || !content) {
+      throw new BadRequestException('Template name and message body are required.');
+    }
+    const template = await this.templateService.create(sessionId, { name, body: content } as never);
+    return { template };
+  }
+
+  @Delete('sessions/:sessionId/templates/:templateId')
+  async deleteTemplate(
+    @Req() req: Request,
+    @Param('sessionId') sessionId: string,
+    @Param('templateId') templateId: string,
+  ) {
+    const { workspaceId } = this.requireUser(req);
+    await this.enforcement.assertSessionOwnership(workspaceId, sessionId);
+    await this.templateService.delete(sessionId, templateId);
     return { deleted: true };
   }
 }

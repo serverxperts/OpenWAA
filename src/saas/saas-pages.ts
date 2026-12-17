@@ -5,42 +5,48 @@ function escAttr(v: string): string {
 function baseCss(): string {
   return `
     :root {
-      --bg: #0f172a;
-      --surface: #162032;
-      --surface-2: #0f172a;
-      --border: rgba(148,163,184,0.14);
-      --ink: #f1f5f9;
-      --muted: #94a3b8;
-      --brand: #10b981;
-      --brand-dark: #059669;
-      --brand-soft: rgba(16,185,129,0.14);
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      --bg: #141415;
+      --sb: #0f0f10;
+      --surface: #19191b;
+      --surface-2: #232325;
+      --border: rgba(237,237,237,0.08);
+      --ink: #ededed;
+      --ink-2: #a1a1a6;
+      --muted: #85858b;
+      --brand: #4cc38a;
+      --brand-dark: #2ea86f;
+      --brand-soft: rgba(76,195,138,0.12);
+      --warn: #e5a93b;
+      --danger: #e5484d;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; line-height: 1.55; overflow-x: hidden; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif; font-size: 15px; line-height: 1.55; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+    code, pre, .mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1160px; margin: 0 auto; padding: 0 20px; }
-    .nav { position: sticky; top: 0; z-index: 40; background: rgba(7,13,12,0.88); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
-    .nav-in { display: flex; align-items: center; justify-content: space-between; min-height: 64px; gap: 16px; flex-wrap: wrap; padding: 10px 0; }
-    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.02em; }
-    .logo-badge { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, var(--brand), #0d9488); display: grid; place-items: center; font-weight: 900; color: #04130f; }
-    .nav-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; font-size: 0.92rem; color: var(--muted); }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+    .nav { position: sticky; top: 0; z-index: 40; background: rgba(20,20,21,0.88); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+    .nav-in { display: flex; align-items: center; justify-content: space-between; min-height: 60px; gap: 16px; flex-wrap: wrap; padding: 8px 0; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 1.05rem; letter-spacing: -0.02em; }
+    .logo-badge { width: 28px; height: 28px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center; font-weight: 600; font-size: 0.9rem; color: var(--brand); }
+    .nav-links { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; font-size: 0.9rem; color: var(--ink-2); }
     .nav-links a:hover { color: var(--ink); }
-    .nav-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 0.92rem; border: 1px solid transparent; cursor: pointer; transition: 0.16s ease; }
-    .btn-primary { background: var(--brand); color: #03150f; }
-    .btn-primary:hover { background: #34d399; }
-    .btn-outline { background: transparent; border-color: var(--border); color: var(--ink); }
-    .btn-outline:hover { border-color: var(--brand); background: var(--brand-soft); }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 24px; }
-    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--brand-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.28); }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
-    input, select { width: 100%; padding: 11px 13px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); font-size: 0.94rem; outline: none; }
-    input:focus, select:focus { border-color: var(--brand); }
-    label { display: block; font-size: 0.84rem; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
-    .field { margin-bottom: 14px; }
+    .nav-cta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 8px; font-weight: 500; font-size: 0.88rem; border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; }
+    .btn-lg { height: 44px; padding: 0 20px; font-size: 0.92rem; }
+    .btn-primary { background: #ededed; color: #141415; box-shadow: inset 0 1px 0 rgba(255,255,255,0.2); }
+    .btn-primary:hover { background: #ffffff; }
+    .btn-accent { background: var(--brand); color: #091a11; }
+    .btn-accent:hover { background: #5ed098; }
+    .btn-outline { background: var(--surface-2); border-color: var(--border); color: var(--ink); }
+    .btn-outline:hover { border-color: rgba(237,237,237,0.2); background: #2a2a2d; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 500; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--border); }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    input, select, textarea { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); font-size: 0.92rem; outline: none; font-family: inherit; }
+    input:focus, select:focus, textarea:focus { border-color: rgba(237,237,237,0.32); }
+    label { display: block; font-size: 0.82rem; color: var(--ink-2); margin-bottom: 6px; font-weight: 500; }
+    .field { margin-bottom: 16px; }
     @media (max-width: 900px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
   `;
 }
@@ -52,35 +58,39 @@ export function renderLandingHtml(nonce: string): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WhatsMsg — WhatsApp API &amp; Multi-Device Automation Platform</title>
+  <title>WhatsMsg — WhatsApp API &amp; Multi-Device Workspace</title>
   <style nonce="${n}">
     ${baseCss()}
-    .hero { padding: 64px 0 48px; }
-    .hero-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: center; }
-    .hero h1 { font-size: clamp(2rem, 4.2vw, 3.25rem); line-height: 1.1; letter-spacing: -0.03em; margin: 14px 0 16px; }
-    .hero p { font-size: 1.06rem; color: var(--muted); margin: 0 0 26px; max-width: 56ch; }
-    .preview-card { background: linear-gradient(180deg, #101c19, #0a1210); border: 1px solid rgba(16,185,129,0.28); border-radius: 16px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
-    .preview-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
-    .mini-box { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .mini-label { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .mini-val { font-size: 1.25rem; font-weight: 800; margin-top: 4px; color: #6ee7b7; }
-    .sec { padding: 54px 0; border-top: 1px solid var(--border); }
-    .sec-head { text-align: center; max-width: 680px; margin: 0 auto 36px; }
-    .sec-head h2 { font-size: clamp(1.5rem, 3vw, 2.2rem); margin: 8px 0 10px; letter-spacing: -0.02em; }
-    .sec-head p { color: var(--muted); margin: 0; }
-    .toggle-wrap { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 4px; gap: 4px; margin-top: 18px; }
-    .toggle-btn { border: 0; background: transparent; color: var(--muted); padding: 8px 18px; border-radius: 999px; font-weight: 700; cursor: pointer; font-size: 0.88rem; }
-    .toggle-btn.active { background: var(--brand); color: #03150f; }
+    .hero { padding: 80px 0 64px; }
+    .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 40px; align-items: center; }
+    .hero h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); font-weight: 500; line-height: 1.06; letter-spacing: -0.03em; margin: 0 0 16px; }
+    .hero p { font-size: 1.05rem; color: var(--ink-2); margin: 0 0 28px; max-width: 36rem; line-height: 1.55; }
+    .preview-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+    .preview-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); display: inline-block; }
+    .preview-code { background: var(--sb); border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 0.78rem; color: var(--ink-2); line-height: 1.55; overflow-x: auto; }
+    .preview-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+    .mini-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .mini-label { font-size: 0.75rem; color: var(--muted); }
+    .mini-val { font-size: 1.25rem; font-weight: 500; margin-top: 4px; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .sec { padding: 72px 0; border-top: 1px solid var(--border); }
+    .sec-head { max-width: 600px; margin: 0 0 32px; }
+    .sec-head.center { text-align: center; margin: 0 auto 36px; }
+    .sec-head h2 { font-size: clamp(1.5rem, 2.8vw, 2.1rem); font-weight: 500; margin: 0 0 8px; letter-spacing: -0.02em; }
+    .sec-head p { color: var(--ink-2); margin: 0; font-size: 0.96rem; }
+    .toggle-wrap { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 4px; gap: 4px; margin-top: 20px; }
+    .toggle-btn { border: 0; background: transparent; color: var(--ink-2); padding: 6px 16px; border-radius: 6px; font-weight: 500; cursor: pointer; font-size: 0.86rem; }
+    .toggle-btn.active { background: var(--surface-2); color: var(--ink); }
     .plan-card { display: flex; flex-direction: column; justify-content: space-between; }
-    .plan-price { font-size: 2.1rem; font-weight: 800; margin: 10px 0 4px; }
-    .plan-price span { font-size: 0.92rem; color: var(--muted); font-weight: 500; }
-    .plan-list { list-style: none; padding: 0; margin: 16px 0 22px; display: grid; gap: 8px; font-size: 0.9rem; color: #d5e2de; }
-    .plan-list li::before { content: "✓ "; color: var(--brand); font-weight: 800; }
-    .faq-item { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; background: var(--surface); }
-    .faq-item h4 { margin: 0 0 6px; font-size: 1rem; }
-    .faq-item p { margin: 0; color: var(--muted); font-size: 0.92rem; }
-    footer { border-top: 1px solid var(--border); padding: 28px 0; color: var(--muted); font-size: 0.88rem; text-align: center; }
-    @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } .hero { padding: 40px 0 32px; } }
+    .plan-price { font-size: 2rem; font-weight: 500; margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
+    .plan-price span { font-size: 0.88rem; color: var(--muted); font-weight: 400; }
+    .plan-list { list-style: none; padding: 0; margin: 16px 0 24px; display: grid; gap: 8px; font-size: 0.88rem; color: var(--ink-2); }
+    .plan-list li::before { content: "— "; color: var(--brand); }
+    .faq-item { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--surface); }
+    .faq-item h4 { margin: 0 0 6px; font-size: 0.96rem; font-weight: 500; }
+    .faq-item p { margin: 0; color: var(--ink-2); font-size: 0.88rem; }
+    footer { border-top: 1px solid var(--border); padding: 28px 0; color: var(--muted); font-size: 0.84rem; text-align: center; }
+    @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } .hero { padding: 48px 0 40px; } }
   </style>
 </head>
 <body>
@@ -94,8 +104,8 @@ export function renderLandingHtml(nonce: string): string {
         <a href="#faq">FAQ</a>
       </nav>
       <div class="nav-cta">
-        <a href="/portal" class="btn btn-outline">Login</a>
-        <a href="#pricing" class="btn btn-primary">View Plans</a>
+        <a href="/portal" class="btn btn-outline">Sign in</a>
+        <a href="#pricing" class="btn btn-primary">View plans</a>
       </div>
     </div>
   </header>
@@ -104,28 +114,25 @@ export function renderLandingHtml(nonce: string): string {
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <span class="badge">Multi-Device WhatsApp API &amp; Automation</span>
-          <h1>Connect WhatsApp Devices, Automate &amp; Scale Messaging</h1>
-          <p>Launch your dedicated WhatsApp workspace in minutes. Pick a transparent monthly or yearly plan, pay securely via UPI, scan QR to link devices, and track per-device Send &amp; Receive quotas in real time.</p>
+          <h1>WhatsApp API workspaces for teams and developers</h1>
+          <p>Create an isolated workspace, connect your WhatsApp numbers by QR or pairing code, and send messages with per-device monthly quotas and webhooks.</p>
           <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            <a href="#pricing" class="btn btn-primary">View Plans</a>
-            <a href="/portal" class="btn btn-outline">Customer Login</a>
-            <a href="/signup" class="btn btn-outline">Create Account</a>
+            <a href="#pricing" class="btn btn-primary btn-lg">View plans</a>
+            <a href="/portal" class="btn btn-outline btn-lg">Customer portal</a>
           </div>
         </div>
         <div class="preview-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:0.95rem;">Workspace Live Preview</strong>
-            <span class="badge">Active Plan</span>
+          <div class="preview-head">
+            <span style="font-size:0.88rem;font-weight:500;">POST /api/messages/send-text</span>
+            <span class="badge"><span class="status-dot"></span>201 Sent</span>
           </div>
+          <pre class="preview-code mono" style="margin:0;">{
+  "chatId": "919876543210@c.us",
+  "text": "Order #WMSG-1042 confirmed"
+}</pre>
           <div class="preview-stat">
-            <div class="mini-box"><div class="mini-label">Linked Devices</div><div class="mini-val">2 / 3 Slots</div></div>
-            <div class="mini-box"><div class="mini-label">Send Quota / Device</div><div class="mini-val">4,120 / 5,000</div></div>
-            <div class="mini-box"><div class="mini-label">Receive Quota</div><div class="mini-val">1,890 / 5,000</div></div>
-            <div class="mini-box"><div class="mini-label">Webhooks &amp; API</div><div class="mini-val">Enabled</div></div>
-          </div>
-          <div style="margin-top:14px;padding:12px;border-radius:10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.22);font-size:0.84rem;color:#b7e4d4;">
-            Isolated sessions, API keys, webhooks, templates, bulk campaigns &amp; approved plugins per workspace.
+            <div class="mini-box"><div class="mini-label">Linked devices</div><div class="mini-val">2 / 3</div></div>
+            <div class="mini-box"><div class="mini-label">Monthly send quota</div><div class="mini-val">4,120 / 5,000</div></div>
           </div>
         </div>
       </div>
@@ -134,14 +141,13 @@ export function renderLandingHtml(nonce: string): string {
     <section id="features" class="sec">
       <div class="wrap">
         <div class="sec-head">
-          <span class="badge">Platform Capabilities</span>
-          <h2>Everything Your Business Needs on WhatsApp</h2>
-          <p>Only the features included in your subscribed plan are unlocked in your isolated workspace.</p>
+          <h2>Built for predictable multi-device messaging</h2>
+          <p>Every workspace runs with its own sessions, API keys, webhooks, and plan limits.</p>
         </div>
         <div class="grid-3">
-          <div class="card"><h3>REST API &amp; Webhooks</h3><p style="color:var(--muted);margin:0;">Send text, media, OTPs and receive real-time signed webhooks with per-workspace API keys.</p></div>
-          <div class="card"><h3>Per-Device Quotas</h3><p style="color:var(--muted);margin:0;">Clear monthly Send and Receive limits per linked device with automatic monthly quota resets.</p></div>
-          <div class="card"><h3>Bulk, Templates &amp; Plugins</h3><p style="color:var(--muted);margin:0;">Run capped bulk campaigns, reusable templates, auto-reply rules, and approved integrations.</p></div>
+          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">REST API &amp; webhooks</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Send text, media, and OTPs using your workspace <code>x-api-key</code> and receive real-time webhook events.</p></div>
+          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">Per-device quotas</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Track monthly Send and Receive usage per linked device with automatic cycle resets.</p></div>
+          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">Templates, bulk &amp; plugins</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Run capped bulk campaigns, reusable templates, and automation plugins gated by your plan.</p></div>
         </div>
       </div>
     </section>
@@ -149,23 +155,21 @@ export function renderLandingHtml(nonce: string): string {
     <section id="how-it-works" class="sec">
       <div class="wrap">
         <div class="sec-head">
-          <span class="badge">3 Simple Steps</span>
-          <h2>Choose a Plan &rarr; Pay &rarr; Connect Device</h2>
+          <h2>Three steps to go live</h2>
         </div>
         <div class="grid-3">
-          <div class="card"><strong>1. Choose a Plan</strong><p style="color:var(--muted);margin:8px 0 0;">Compare monthly or yearly plans based on linked device slots, Send/Receive quotas, and plugins.</p></div>
-          <div class="card"><strong>2. Signup &amp; Pay via UPI</strong><p style="color:var(--muted);margin:8px 0 0;">Verify your email, create your isolated workspace, and pay safely through Aradhya Pay UPI checkout.</p></div>
-          <div class="card"><strong>3. Connect Device</strong><p style="color:var(--muted);margin:8px 0 0;">Scan QR or enter pairing code from your dashboard and start sending via API, Bulk, or Chats.</p></div>
+          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">01</div><strong style="font-weight:500;">Choose a plan</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Compare monthly or yearly plans by device slots, Send/Receive quotas, and features.</p></div>
+          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">02</div><strong style="font-weight:500;">Pay via UPI &amp; submit UTR</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Scan the UPI QR in your portal, submit your UTR reference, and get activated after approval.</p></div>
+          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">03</div><strong style="font-weight:500;">Connect your device</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Pair via QR code or 8-digit phone code and start sending from the tester or REST API.</p></div>
         </div>
       </div>
     </section>
 
     <section id="pricing" class="sec">
       <div class="wrap">
-        <div class="sec-head">
-          <span class="badge">Transparent Pricing</span>
-          <h2>Published Plans</h2>
-          <p>Live pricing directly from Super Admin published plans. Monthly quota resets every subscription month.</p>
+        <div class="sec-head center">
+          <h2>Published plans</h2>
+          <p>Live pricing from published plans. Monthly quotas reset every billing cycle.</p>
           <div class="toggle-wrap" role="tablist" aria-label="Billing Period">
             <button type="button" class="toggle-btn active" id="btnMonthly">Monthly</button>
             <button type="button" class="toggle-btn" id="btnYearly">Yearly</button>
@@ -180,8 +184,7 @@ export function renderLandingHtml(nonce: string): string {
     <section id="faq" class="sec">
       <div class="wrap">
         <div class="sec-head">
-          <span class="badge">FAQ</span>
-          <h2>Frequently Asked Questions</h2>
+          <h2>Frequently asked questions</h2>
         </div>
         <div class="grid-2">
           <div class="faq-item"><h4>How does per-device quota work?</h4><p>Each linked WhatsApp device gets its own monthly Send and Receive limit. Even on Yearly plans, quotas reset every subscription month.</p></div>
@@ -394,50 +397,64 @@ export function renderCustomerPortalHtml(nonce: string): string {
   <title>Workspace Portal — WhatsMsg</title>
   <style nonce="${n}">
     ${baseCss()}
-    :root { --sb-bg: #0f172a; --card-bg: #131c2e; --main-bg: #0b1120; --green: #10b981; --green-soft: rgba(16,185,129,0.14); }
+    :root { --sb-bg: #0f0f10; --card-bg: #19191b; --main-bg: #141415; --raised-bg: #232325; --green: #4cc38a; --green-soft: rgba(76,195,138,0.12); }
     body { background: var(--main-bg); margin: 0; }
     .auth-wrap { min-height: 100vh; display: flex; flex-direction: column; }
     .auth-box { max-width: 440px; width: 100%; margin: 56px auto; background: var(--card-bg); }
     .shell { display: none; min-height: 100vh; }
-    .sidebar { width: 248px; background: var(--sb-bg); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 18px 14px; position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; transition: transform 0.2s ease; }
-    .sb-brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 18px; border-bottom: 1px solid var(--border); margin-bottom: 14px; text-decoration: none; color: #fff; }
-    .sb-brand .logo-badge { width: 34px; height: 34px; font-size: 1rem; }
+    .sidebar { width: 248px; background: var(--sb-bg); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 16px 12px; position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; transition: transform 0.2s ease; }
+    .sb-brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; border-bottom: 1px solid var(--border); margin-bottom: 12px; text-decoration: none; color: var(--ink); }
+    .sb-brand .logo-badge { width: 32px; height: 32px; font-size: 0.95rem; }
     .sb-sub { font-size: 0.72rem; color: var(--muted); display: block; margin-top: 2px; }
     .sb-nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-    .sb-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px; color: #94a3b8; background: transparent; border: none; font-size: 0.9rem; font-weight: 600; cursor: pointer; text-align: left; width: 100%; transition: all 0.15s; }
-    .sb-item:hover { background: rgba(255,255,255,0.04); color: #f8fafc; }
-    .sb-item.active { background: var(--green-soft); color: #34d399; }
+    .sb-item { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); background: transparent; border: none; font-size: 0.88rem; font-weight: 500; cursor: pointer; text-align: left; width: 100%; transition: background 0.15s, color 0.15s; }
+    .sb-item svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--muted); stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .sb-item:hover { background: rgba(237,237,237,0.04); color: var(--ink); }
+    .sb-item:hover svg { color: var(--ink-2); }
+    .sb-item.active { background: var(--raised-bg); color: var(--ink); }
+    .sb-item.active svg { color: var(--green); }
     .sb-footer { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
     .main-area { flex: 1; margin-left: 248px; min-width: 0; display: flex; flex-direction: column; }
-    .topbar { height: 64px; padding: 0 24px; border-bottom: 1px solid var(--border); background: rgba(15,23,42,0.75); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 20; }
+    .topbar { height: 60px; padding: 0 24px; border-bottom: 1px solid var(--border); background: rgba(20,20,21,0.85); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 20; }
     .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .menu-btn { display: none; background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: #fff; border-radius: 8px; padding: 7px 10px; cursor: pointer; font-size: 1rem; }
-    .content { padding: 24px; max-width: 1240px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+    .menu-btn { display: none; background: var(--raised-bg); border: 1px solid var(--border); color: var(--ink); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 1rem; }
+    .content { padding: 24px; max-width: 1280px; width: 100%; margin: 0 auto; box-sizing: border-box; }
     .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
-    .kpi-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
-    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
-    .kpi-val { font-size: 1.55rem; font-weight: 800; color: #f8fafc; margin-top: 8px; }
-    .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
-    .panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 18px; }
-    .panel h3 { margin: 0 0 8px; font-size: 1.05rem; }
+    .kpi-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+    .kpi-val { font-size: 1.65rem; font-weight: 500; color: var(--ink); margin-top: 8px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 6px; }
+    .panel { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    .panel h3 { margin: 0 0 8px; font-size: 1rem; font-weight: 500; }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
-    .lock-banner { background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d; padding: 14px 16px; border-radius: 10px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }
-    .pill-green { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }
-    .pill-amber { background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
-    .pill-red { background: rgba(239,68,68,0.16); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
-    .pill-gray { background: rgba(148,163,184,0.14); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.28); }
+    .lock-banner { background: rgba(229,169,59,0.1); border: 1px solid rgba(229,169,59,0.28); color: #f2c97d; padding: 14px 16px; border-radius: 10px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 0.9rem; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 500; }
+    .pill-green { background: rgba(76,195,138,0.12); color: #4cc38a; border: 1px solid rgba(76,195,138,0.28); }
+    .pill-amber { background: rgba(229,169,59,0.12); color: #e5a93b; border: 1px solid rgba(229,169,59,0.28); }
+    .pill-red { background: rgba(229,72,77,0.12); color: #e5484d; border: 1px solid rgba(229,72,77,0.28); }
+    .pill-gray { background: var(--raised-bg); color: var(--ink-2); border: 1px solid var(--border); }
     table.tbl { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
-    table.tbl th { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
-    table.tbl td { padding: 11px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: middle; }
-    .btn-sm { padding: 6px 11px; font-size: 0.78rem; border-radius: 7px; }
-    .code-box { background: #090e1a; border: 1px solid var(--border); border-radius: 9px; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: #e2e8f0; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
-    .modal-bg { display: none; position: fixed; inset: 0; background: rgba(2,6,23,0.78); z-index: 60; align-items: center; justify-content: center; padding: 16px; }
+    table.tbl th { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 0.78rem; font-weight: 500; }
+    table.tbl td { padding: 11px 8px; border-bottom: 1px solid rgba(237,237,237,0.05); vertical-align: middle; }
+    .btn-sm { height: 32px; padding: 0 12px; font-size: 0.8rem; border-radius: 7px; }
+    .code-box { background: var(--sb-bg); border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--ink-2); overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+    .modal-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72); z-index: 60; align-items: center; justify-content: center; padding: 16px; }
     .modal-bg.open { display: flex; }
-    .modal-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; max-width: 440px; width: 100%; padding: 22px; }
+    .modal-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; max-width: 440px; width: 100%; padding: 24px; }
     .qr-frame { background: #fff; border-radius: 10px; padding: 12px; display: inline-flex; align-items: center; justify-content: center; min-width: 220px; min-height: 220px; margin: 12px 0; }
-    .backdrop { display: none; position: fixed; inset: 0; background: rgba(2,6,23,0.6); z-index: 35; }
+    .dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+    .dev-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+    .dev-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .dev-card-title { font-size: 1rem; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dev-rows { display: grid; }
+    .dev-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(237,237,237,0.06); font-size: 0.84rem; }
+    .dev-row:last-child { border-bottom: none; }
+    .dev-row-k { color: var(--muted); font-size: 0.78rem; }
+    .dev-row-v { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+    .dev-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+    .dev-actions svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 35; }
     @media (max-width: 960px) {
       .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .sidebar { transform: translateX(-100%); }
@@ -489,12 +506,15 @@ export function renderCustomerPortalHtml(nonce: string): string {
         </div>
       </a>
       <nav class="sb-nav">
-        <button class="sb-item active" data-tab="overview" type="button">Dashboard</button>
-        <button class="sb-item" data-tab="devices" type="button">Devices &amp; QR</button>
-        <button class="sb-item" data-tab="tester" type="button">Message Tester</button>
-        <button class="sb-item" data-tab="webhooks" type="button">Webhooks</button>
-        <button class="sb-item" data-tab="billing" type="button">Billing &amp; Plans</button>
-        <button class="sb-item" data-tab="apidocs" type="button">API &amp; Docs</button>
+        <button class="sb-item active" data-tab="overview" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>Dashboard</span></button>
+        <button class="sb-item" data-tab="devices" type="button"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg><span>Devices &amp; QR</span></button>
+        <button class="sb-item" data-tab="chats" type="button"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chats</span></button>
+        <button class="sb-item" data-tab="checker" type="button"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="m8 11 2 2 4-4"/></svg><span>Number checker</span></button>
+        <button class="sb-item" data-tab="templates" type="button"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg><span>Templates</span></button>
+        <button class="sb-item" data-tab="tester" type="button"><svg viewBox="0 0 24 24"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg><span>Message tester</span></button>
+        <button class="sb-item" data-tab="webhooks" type="button"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>Webhooks</span></button>
+        <button class="sb-item" data-tab="billing" type="button"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg><span>Billing &amp; plans</span></button>
+        <button class="sb-item" data-tab="apidocs" type="button"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><span>API &amp; docs</span></button>
       </nav>
       <div class="sb-footer">
         <div style="font-size:0.78rem;color:var(--muted);padding:0 6px;">
@@ -547,9 +567,9 @@ export function renderCustomerPortalHtml(nonce: string): string {
               <div id="msgSub" class="kpi-sub">Sent + Received this cycle</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">Plan Expiry</div>
+              <div class="kpi-label">Plan expiry</div>
               <div id="planExpiry" class="kpi-val">-</div>
-              <div id="expirySub" class="kpi-sub">Auto-checked via gateway</div>
+              <div id="expirySub" class="kpi-sub">Active billing cycle</div>
             </div>
           </div>
 
@@ -594,15 +614,12 @@ export function renderCustomerPortalHtml(nonce: string): string {
             <div id="devActionMsg" style="margin-top:10px;font-size:0.86rem;"></div>
           </div>
 
-          <div class="panel" style="overflow-x:auto;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <h3 style="margin:0;">Connected Devices</h3>
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <h3 style="margin:0;">Connected devices</h3>
               <button id="btnReloadDevs" class="btn btn-outline btn-sm" type="button">Reload</button>
             </div>
-            <table class="tbl">
-              <thead><tr><th>Name</th><th>Status</th><th>Phone / Account</th><th>Actions</th></tr></thead>
-              <tbody id="devicesBody"><tr><td colspan="4" style="color:var(--muted);">Loading devices...</td></tr></tbody>
-            </table>
+            <div id="devicesBody" class="dev-grid"><div style="color:var(--muted);font-size:0.88rem;">Loading devices...</div></div>
           </div>
         </section>
 
@@ -648,6 +665,75 @@ export function renderCustomerPortalHtml(nonce: string): string {
             <table class="tbl">
               <thead><tr><th>URL</th><th>Events</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody id="whBody"><tr><td colspan="4" style="color:var(--muted);">Select a device to view webhooks.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB: CHATS -->
+        <section id="tab-chats" class="tab-pane">
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+              <div>
+                <h3 style="margin:0 0 4px;">Live Chats Inbox</h3>
+                <p style="margin:0;color:var(--muted);font-size:0.84rem;">View recent conversations and reply from any connected device.</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <select id="chatDevSelect" style="width:auto;min-width:200px;"></select>
+                <button id="btnLoadChats" class="btn btn-outline btn-sm" type="button">Load chats</button>
+              </div>
+            </div>
+            <div id="chatsNotice" style="margin-top:10px;font-size:0.84rem;color:var(--muted);"></div>
+          </div>
+          <div class="grid-2">
+            <div class="panel" style="max-height:460px;overflow-y:auto;">
+              <h3>Conversations</h3>
+              <div id="chatListBox" style="display:grid;gap:6px;"><div style="color:var(--muted);font-size:0.86rem;">Select a device to load chats.</div></div>
+            </div>
+            <div class="panel" style="display:flex;flex-direction:column;max-height:460px;">
+              <h3 id="chatThreadTitle">Messages</h3>
+              <div id="chatThreadBox" style="flex:1;overflow-y:auto;display:grid;gap:8px;margin-bottom:12px;min-height:200px;background:var(--sb-bg);border:1px solid var(--border);border-radius:8px;padding:12px;">
+                <div style="color:var(--muted);font-size:0.84rem;">Select a conversation on the left.</div>
+              </div>
+              <form id="chatReplyForm" style="display:flex;gap:8px;">
+                <input id="chatReplyInput" type="text" placeholder="Type a reply..." required style="flex:1;" />
+                <button class="btn btn-primary btn-sm" type="submit">Send</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: NUMBER CHECKER -->
+        <section id="tab-checker" class="tab-pane">
+          <div class="panel" style="max-width:640px;">
+            <h3>WhatsApp Number Checker</h3>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:0.86rem;">Verify whether a phone number is registered on WhatsApp before sending.</p>
+            <form id="checkNumForm">
+              <div class="field"><label for="chkDevSelect">Select device</label><select id="chkDevSelect" required></select></div>
+              <div class="field"><label for="chkNumber">Phone number (with country code)</label><input id="chkNumber" type="text" placeholder="e.g. 919876543210" required /></div>
+              <button class="btn btn-primary" type="submit">Check number</button>
+            </form>
+            <div id="chkResult" class="code-box" style="margin-top:14px;">Enter a number above to check registration status.</div>
+          </div>
+        </section>
+
+        <!-- TAB: TEMPLATES -->
+        <section id="tab-templates" class="tab-pane">
+          <div class="panel">
+            <h3>Message Templates</h3>
+            <p style="margin:0 0 14px;color:var(--muted);font-size:0.86rem;">Create reusable templates per device for quick messaging.</p>
+            <div class="field" style="max-width:340px;"><label for="tplDevSelect">Select device</label><select id="tplDevSelect"></select></div>
+            <form id="createTplForm" style="display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:end;">
+              <div class="field" style="margin:0;"><label for="tplName">Template name</label><input id="tplName" type="text" placeholder="order_confirm" required /></div>
+              <div class="field" style="margin:0;"><label for="tplBody">Message body</label><input id="tplBody" type="text" placeholder="Hi {{name}}, your order is confirmed." required /></div>
+              <button class="btn btn-primary" type="submit">+ Save template</button>
+            </form>
+            <div id="tplMsg" style="margin-top:10px;font-size:0.85rem;"></div>
+          </div>
+          <div class="panel" style="overflow-x:auto;">
+            <h3>Saved Templates</h3>
+            <table class="tbl">
+              <thead><tr><th>Name</th><th>Body</th><th>Action</th></tr></thead>
+              <tbody id="tplTableBody"><tr><td colspan="3" style="color:var(--muted);">Select a device to view templates.</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -784,11 +870,11 @@ export function renderCustomerPortalHtml(nonce: string): string {
         document.querySelectorAll('.tab-pane').forEach(function (p) {
           p.classList.toggle('active', p.id === 'tab-' + tab);
         });
-        var titles = { overview: 'Dashboard', devices: 'Devices & QR', tester: 'Message Tester', webhooks: 'Webhooks', billing: 'Billing & Plans', apidocs: 'API & Docs' };
+        var titles = { overview: 'Dashboard', devices: 'Devices & QR', chats: 'Chats', checker: 'Number checker', templates: 'Templates', tester: 'Message tester', webhooks: 'Webhooks', billing: 'Billing & plans', apidocs: 'API & docs' };
         document.getElementById('pageTitle').textContent = titles[tab] || 'Dashboard';
         sidebar.classList.remove('open');
         sbBackdrop.classList.remove('open');
-        if (tab === 'devices' || tab === 'tester' || tab === 'webhooks') loadSessions();
+        if (['devices', 'chats', 'checker', 'templates', 'tester', 'webhooks'].includes(tab)) loadSessions();
       }
 
       document.querySelectorAll('.sb-item').forEach(function (btn) {
@@ -811,20 +897,49 @@ export function renderCustomerPortalHtml(nonce: string): string {
         const d = await res.json().catch(function () { return {}; });
         currentSessions = d.sessions || [];
 
+        function timeAgo(iso) {
+          if (!iso) return '-';
+          var mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+          if (mins < 1) return 'Just now';
+          if (mins < 60) return mins + ' min ago';
+          var hrs = Math.floor(mins / 60);
+          if (hrs < 24) return hrs + ' hr ago';
+          return new Date(iso).toLocaleDateString();
+        }
+
         const devBody = document.getElementById('devicesBody');
         devBody.innerHTML = currentSessions.length ? currentSessions.map(function (s) {
-          var acct = s.phoneNumber ? (esc(s.phoneNumber) + (s.pushName ? ' (' + esc(s.pushName) + ')' : '')) : '<span style="color:var(--muted);">Not paired</span>';
-          var actions = '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-            '<button class="btn btn-primary btn-sm" data-act="qr" data-id="' + esc(s.id) + '" data-name="' + esc(s.name) + '" type="button">Pair QR</button>' +
-            '<button class="btn btn-outline btn-sm" data-act="start" data-id="' + esc(s.id) + '" type="button">Start</button>' +
-            '<button class="btn btn-outline btn-sm" data-act="stop" data-id="' + esc(s.id) + '" type="button">Stop</button>' +
-            '<button class="btn btn-outline btn-sm" style="color:#f87171;border-color:rgba(239,68,68,0.4);" data-act="del" data-id="' + esc(s.id) + '" type="button">Delete</button>' +
-            '</div>';
-          return '<tr><td><strong>' + esc(s.name) + '</strong><div style="font-size:0.74rem;color:var(--muted);"><code>' + esc(s.id) + '</code></div></td><td>' + statusPill(s.status) + '</td><td>' + acct + '</td><td>' + actions + '</td></tr>';
-        }).join('') : '<tr><td colspan="4" style="color:var(--muted);">No devices created yet. Add one above to pair via QR!</td></tr>';
+          var isConn = String(s.status || '').toUpperCase() === 'READY';
+          var stLabel = isConn ? 'Connected' : String(s.status || 'UNKNOWN');
+          var stCls = isConn ? 'pill-green' : (String(s.status || '').toUpperCase() === 'QR_READY' ? 'pill-amber' : 'pill-red');
+          var shortId = String(s.id || '').slice(0, 12);
+          var phoneTxt = s.phoneNumber ? esc(s.phoneNumber) : '<span style="color:var(--muted);">Not paired</span>';
+          var icoQr = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M17 17h4v4h-4z"/></svg>';
+          var icoSync = '<svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>';
+          var icoStop = '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
+          var icoTrash = '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+          return '<div class="dev-card">' +
+            '<div class="dev-card-head"><div class="dev-card-title">' + esc(s.name) + '</div><span class="pill ' + stCls + '">' + esc(stLabel) + '</span></div>' +
+            '<div class="dev-rows">' +
+              '<div class="dev-row"><span class="dev-row-k">Phone</span><span class="dev-row-v">' + phoneTxt + '</span></div>' +
+              '<div class="dev-row"><span class="dev-row-k">Session ID</span><span class="dev-row-v mono" title="' + esc(s.id) + '">' + esc(shortId) + '</span></div>' +
+              '<div class="dev-row"><span class="dev-row-k">Last active</span><span class="dev-row-v">' + esc(timeAgo(s.updatedAt || s.createdAt)) + '</span></div>' +
+            '</div>' +
+            '<div class="dev-actions">' +
+              '<button class="btn btn-outline btn-sm" data-act="qr" data-id="' + esc(s.id) + '" data-name="' + esc(s.name) + '" type="button">' + icoQr + '<span>' + (isConn ? 'View' : 'Pair QR') + '</span></button>' +
+              (isConn
+                ? '<button class="btn btn-outline btn-sm" data-act="stop" data-id="' + esc(s.id) + '" type="button">' + icoStop + '<span>Stop</span></button>' +
+                  '<button class="btn btn-outline btn-sm" style="color:#e5484d;" data-act="logout" data-id="' + esc(s.id) + '" type="button">' + icoSync + '<span>Unlink</span></button>'
+                : '<button class="btn btn-outline btn-sm" data-act="start" data-id="' + esc(s.id) + '" type="button">' + icoSync + '<span>Reconnect</span></button>') +
+              '<button class="btn btn-outline btn-sm" style="color:#e5484d;" data-act="del" data-id="' + esc(s.id) + '" type="button">' + icoTrash + '<span>Delete</span></button>' +
+              (isConn ? '<button class="btn btn-outline btn-sm" style="color:#e5484d;" data-act="force-kill" data-id="' + esc(s.id) + '" type="button"><span>Kill Stuck</span></button>' : '') +
+            '</div>' +
+          '</div>';
+        }).join('') : '<div style="color:var(--muted);font-size:0.88rem;">No devices created yet. Add one above to pair via QR.</div>';
 
-        ['testDevSelect', 'whDevSelect'].forEach(function (selId) {
+        ['testDevSelect', 'whDevSelect', 'chatDevSelect', 'chkDevSelect', 'tplDevSelect'].forEach(function (selId) {
           var sel = document.getElementById(selId);
+          if (!sel) return;
           var prev = sel.value;
           sel.innerHTML = currentSessions.length ? currentSessions.map(function (s) {
             return '<option value="' + esc(s.id) + '">' + esc(s.name) + ' (' + esc(s.status) + ')</option>';
@@ -841,7 +956,128 @@ export function renderCustomerPortalHtml(nonce: string): string {
           ].join('\\n');
         }
         loadWebhooks();
+        loadTemplates();
       }
+
+      let activeChatId = null;
+
+      async function loadChats() {
+        const sid = document.getElementById('chatDevSelect').value;
+        const notice = document.getElementById('chatsNotice');
+        const box = document.getElementById('chatListBox');
+        if (!sid) { box.innerHTML = '<div style="color:var(--muted);">Create a device first.</div>'; return; }
+        notice.textContent = 'Loading chats...';
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/chats');
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          notice.style.color = '#e5a93b';
+          notice.textContent = d.message || 'Chats feature is not enabled on your plan.';
+          box.innerHTML = '';
+          return;
+        }
+        notice.textContent = '';
+        const list = d.chats || [];
+        box.innerHTML = list.length ? list.map(function (c) {
+          var cid = c.id || c.chatId || '';
+          var title = c.name || c.pushName || cid;
+          return '<button type="button" class="btn btn-outline btn-sm" data-chat="' + esc(cid) + '" style="justify-content:space-between;width:100%;height:auto;padding:10px 12px;"><span>' + esc(title) + '</span><span style="color:var(--muted);font-size:0.74rem;">' + esc(cid) + '</span></button>';
+        }).join('') : '<div style="color:var(--muted);font-size:0.86rem;">No chats found.</div>';
+      }
+
+      async function openChat(chatId) {
+        activeChatId = chatId;
+        const sid = document.getElementById('chatDevSelect').value;
+        document.getElementById('chatThreadTitle').textContent = 'Chat: ' + chatId;
+        const box = document.getElementById('chatThreadBox');
+        box.innerHTML = '<div style="color:var(--muted);font-size:0.84rem;">Loading messages...</div>';
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/chats/' + encodeURIComponent(chatId) + '/messages');
+        const d = await res.json().catch(function () { return {}; });
+        const msgs = d.messages || [];
+        box.innerHTML = msgs.length ? msgs.map(function (m) {
+          var fromMe = Boolean(m.fromMe);
+          return '<div style="padding:8px 10px;border-radius:8px;background:' + (fromMe ? 'rgba(76,195,138,0.12)' : 'var(--raised-bg)') + ';align-self:' + (fromMe ? 'end' : 'start') + ';font-size:0.85rem;"><div>' + esc(m.body || m.text || '[Media]') + '</div></div>';
+        }).join('') : '<div style="color:var(--muted);font-size:0.84rem;">No recent messages.</div>';
+      }
+
+      async function loadTemplates() {
+        const sid = document.getElementById('tplDevSelect').value;
+        const tbody = document.getElementById('tplTableBody');
+        if (!tbody) return;
+        if (!sid) { tbody.innerHTML = '<tr><td colspan="3" style="color:var(--muted);">Create a device first.</td></tr>'; return; }
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/templates');
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          tbody.innerHTML = '<tr><td colspan="3" style="color:#e5a93b;">' + esc(d.message || 'Templates unavailable on current plan.') + '</td></tr>';
+          return;
+        }
+        const list = d.templates || [];
+        tbody.innerHTML = list.length ? list.map(function (t) {
+          return '<tr><td><code>' + esc(t.name) + '</code></td><td>' + esc(t.body) + '</td><td><button class="btn btn-outline btn-sm" style="color:#e5484d;" data-tpl-del="' + esc(t.id) + '" type="button">Delete</button></td></tr>';
+        }).join('') : '<tr><td colspan="3" style="color:var(--muted);">No templates saved yet.</td></tr>';
+      }
+
+      document.getElementById('btnLoadChats').addEventListener('click', loadChats);
+      document.getElementById('chatListBox').addEventListener('click', function (ev) {
+        var btn = ev.target.closest('button[data-chat]');
+        if (btn) openChat(btn.getAttribute('data-chat'));
+      });
+      document.getElementById('chatReplyForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const sid = document.getElementById('chatDevSelect').value;
+        const text = document.getElementById('chatReplyInput').value.trim();
+        if (!sid || !activeChatId || !text) return;
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/send-text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chatId: activeChatId, text: text })
+        });
+        if (res.ok) {
+          document.getElementById('chatReplyInput').value = '';
+          openChat(activeChatId);
+        }
+      });
+
+      document.getElementById('checkNumForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const sid = document.getElementById('chkDevSelect').value;
+        const num = document.getElementById('chkNumber').value.trim();
+        const out = document.getElementById('chkResult');
+        if (!sid) { out.textContent = 'Create and pair a device first.'; return; }
+        out.textContent = 'Checking...';
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/check-number?number=' + encodeURIComponent(num));
+        const d = await res.json().catch(function () { return {}; });
+        out.textContent = JSON.stringify(d, null, 2);
+      });
+
+      document.getElementById('tplDevSelect').addEventListener('change', loadTemplates);
+      document.getElementById('createTplForm').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const sid = document.getElementById('tplDevSelect').value;
+        const msg = document.getElementById('tplMsg');
+        if (!sid) { msg.style.color = '#e5484d'; msg.textContent = 'Select a device first.'; return; }
+        const res = await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/templates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('tplName').value.trim(),
+            body: document.getElementById('tplBody').value.trim()
+          })
+        });
+        const d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { msg.style.color = '#e5484d'; msg.textContent = d.message || 'Could not save template.'; return; }
+        document.getElementById('tplName').value = '';
+        document.getElementById('tplBody').value = '';
+        msg.style.color = '#4cc38a';
+        msg.textContent = 'Template saved.';
+        loadTemplates();
+      });
+      document.getElementById('tplTableBody').addEventListener('click', async function (ev) {
+        var btn = ev.target.closest('button[data-tpl-del]');
+        if (!btn) return;
+        const sid = document.getElementById('tplDevSelect').value;
+        await fetch('/api/saas/portal/sessions/' + encodeURIComponent(sid) + '/templates/' + encodeURIComponent(btn.getAttribute('data-tpl-del')), { method: 'DELETE' });
+        loadTemplates();
+      });
 
       async function loadWebhooks() {
         const sid = document.getElementById('whDevSelect').value;
