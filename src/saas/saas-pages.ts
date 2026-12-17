@@ -58,150 +58,462 @@ export function renderLandingHtml(nonce: string): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WhatsMsg — WhatsApp API &amp; Multi-Device Workspace</title>
+  <title>WhatsMsg — WhatsApp API &amp; Multi-Device Automation Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style nonce="${n}">
-    ${baseCss()}
-    .hero { padding: 80px 0 64px; }
-    .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 40px; align-items: center; }
-    .hero h1 { font-size: clamp(2.1rem, 4.4vw, 3.4rem); font-weight: 500; line-height: 1.06; letter-spacing: -0.03em; margin: 0 0 16px; }
-    .hero p { font-size: 1.05rem; color: var(--ink-2); margin: 0 0 28px; max-width: 36rem; line-height: 1.55; }
-    .preview-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
-    .preview-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
-    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); display: inline-block; }
-    .preview-code { background: var(--sb); border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 0.78rem; color: var(--ink-2); line-height: 1.55; overflow-x: auto; }
-    .preview-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-    .mini-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-    .mini-label { font-size: 0.75rem; color: var(--muted); }
-    .mini-val { font-size: 1.25rem; font-weight: 500; margin-top: 4px; color: var(--ink); font-variant-numeric: tabular-nums; }
-    .sec { padding: 72px 0; border-top: 1px solid var(--border); }
-    .sec-head { max-width: 600px; margin: 0 0 32px; }
-    .sec-head.center { text-align: center; margin: 0 auto 36px; }
-    .sec-head h2 { font-size: clamp(1.5rem, 2.8vw, 2.1rem); font-weight: 500; margin: 0 0 8px; letter-spacing: -0.02em; }
-    .sec-head p { color: var(--ink-2); margin: 0; font-size: 0.96rem; }
-    .toggle-wrap { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 4px; gap: 4px; margin-top: 20px; }
-    .toggle-btn { border: 0; background: transparent; color: var(--ink-2); padding: 6px 16px; border-radius: 6px; font-weight: 500; cursor: pointer; font-size: 0.86rem; }
-    .toggle-btn.active { background: var(--surface-2); color: var(--ink); }
-    .plan-card { display: flex; flex-direction: column; justify-content: space-between; }
-    .plan-price { font-size: 2rem; font-weight: 500; margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
-    .plan-price span { font-size: 0.88rem; color: var(--muted); font-weight: 400; }
-    .plan-list { list-style: none; padding: 0; margin: 16px 0 24px; display: grid; gap: 8px; font-size: 0.88rem; color: var(--ink-2); }
-    .plan-list li::before { content: "— "; color: var(--brand); }
-    .faq-item { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--surface); }
-    .faq-item h4 { margin: 0 0 6px; font-size: 0.96rem; font-weight: 500; }
-    .faq-item p { margin: 0; color: var(--ink-2); font-size: 0.88rem; }
-    footer { border-top: 1px solid var(--border); padding: 28px 0; color: var(--muted); font-size: 0.84rem; text-align: center; }
-    @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } .hero { padding: 48px 0 40px; } }
+    :root {
+      --notch-ink: #080809;
+      --ink-dark: #0b0d12;
+      --cream: #F5F5F0;
+      --white: #FFFFFF;
+      --primary: #0992C2;
+      --primary-dark: #0773A0;
+      --emerald: #10b981;
+      --text-dark: #111827;
+      --text-muted-light: #4b5563;
+      --text-light: #f5f5f7;
+      --text-muted-dark: #9ca3af;
+      --border-light: rgba(17, 24, 39, 0.09);
+      --border-dark: rgba(255, 255, 255, 0.1);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--notch-ink);
+      color: var(--text-light);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    h1, h2, h3, h4, .font-display { font-family: 'Outfit', system-ui, sans-serif; letter-spacing: -0.025em; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+    /* Welcome Intro Curtain */
+    .site-welcome { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--notch-ink); transition: opacity 0.45s cubic-bezier(.22, 1, .36, 1), visibility 0.45s; }
+    .site-welcome.done { opacity: 0; visibility: hidden; pointer-events: none; }
+    .site-welcome-brand { display: flex; align-items: center; gap: 12px; font-family: 'Outfit', sans-serif; font-size: 1.6rem; font-weight: 600; color: #f5f5f7; }
+    .site-welcome-mark { width: 38px; height: 38px; border-radius: 10px; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 700; animation: welcomeMark 0.55s cubic-bezier(.22, 1, .36, 1) both; }
+    .site-welcome-name { animation: welcomeName 0.55s 0.1s cubic-bezier(.22, 1, .36, 1) both; }
+    @keyframes welcomeMark { from { transform: translateX(22px) scale(0.9); opacity: 0; } to { transform: none; opacity: 1; } }
+    @keyframes welcomeName { from { opacity: 0; filter: blur(6px); transform: translateY(4px); } to { opacity: 1; filter: blur(0); transform: none; } }
+
+    /* Signature Notch Navbar */
+    .notch-shell { position: fixed; top: 0; left: 0; right: 0; z-index: 80; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; }
+    .notch-header { position: relative; isolation: isolate; width: min(940px, calc(100vw - 48px)); color: #f5f5f7; pointer-events: auto; }
+    .notch-surface { position: absolute; inset: 0; z-index: -1; border-radius: 0 0 24px 24px; background: rgba(8, 8, 9, 0.94); backdrop-filter: blur(14px); box-shadow: 0 12px 32px -14px rgba(0,0,0,0.7), inset 0 -1px rgba(255,255,255,0.1); }
+    .notch-surface:before, .notch-surface:after { content: ""; position: absolute; top: 0; width: 22px; height: 22px; pointer-events: none; }
+    .notch-surface:before { left: -22px; background: radial-gradient(circle at 0 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
+    .notch-surface:after { right: -22px; background: radial-gradient(circle at 100% 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
+    .notch-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 54px; padding: 0 22px; }
+    .notch-lockup { display: inline-flex; align-items: center; gap: 9px; font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 1rem; color: #f5f5f7; }
+    .notch-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 0.9rem; }
+    .notch-links { display: flex; align-items: center; gap: 22px; font-size: 0.88rem; color: #b8bcc8; }
+    .notch-links a:hover { color: #ffffff; }
+    .notch-cta { display: flex; align-items: center; gap: 8px; }
+    .notch-menu-btn { display: none; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: #fff; border-radius: 8px; width: 34px; height: 34px; cursor: pointer; }
+    .mobile-nav { display: none; position: fixed; top: 58px; left: 16px; right: 16px; background: #111216; border: 1px solid var(--border-dark); border-radius: 16px; padding: 16px; z-index: 79; flex-direction: column; gap: 10px; }
+    .mobile-nav.open { display: flex; }
+
+    /* Buttons */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 42px; padding: 0 20px; border-radius: 999px; font-weight: 500; font-size: 0.9rem; border: 1px solid transparent; cursor: pointer; transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease; }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-sm { height: 34px; padding: 0 14px; font-size: 0.82rem; }
+    .btn-primary { background: var(--primary); color: #ffffff; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-white { background: #ffffff; color: #080809; }
+    .btn-white:hover { background: #e5e7eb; }
+    .btn-ghost-dark { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.14); color: #f5f5f7; }
+    .btn-ghost-dark:hover { background: rgba(255,255,255,0.12); }
+
+    /* Hero Section */
+    .hero { padding: 126px 0 84px; background: radial-gradient(ellipse 80% 55% at 50% -10%, rgba(9, 146, 194, 0.18), transparent 70%), var(--notch-ink); position: relative; }
+    .hero-grid { display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 48px; align-items: center; }
+    .hero-eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); font-size: 0.8rem; color: #d1d5db; animation: heroFadeUp 0.6s ease both; }
+    .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18); }
+    .hero h1 { font-size: clamp(2.4rem, 5vw, 3.85rem); font-weight: 600; line-height: 1.05; margin: 18px 0 18px; color: #ffffff; animation: heroFadeUp 0.65s 0.08s ease both; }
+    .hero p { font-size: 1.08rem; color: #a1a1aa; margin: 0 0 30px; max-width: 34rem; animation: heroFadeUp 0.65s 0.16s ease both; }
+    .hero-actions { display: flex; gap: 12px; flex-wrap: wrap; animation: heroFadeUp 0.65s 0.24s ease both; }
+    @keyframes heroFadeUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+
+    /* Hero Orbit & Showcase Card */
+    .showcase-wrap { position: relative; animation: heroFadeUp 0.75s 0.2s ease both; }
+    .orbit-ring { position: absolute; inset: -24px; border-radius: 28px; border: 1px dashed rgba(9, 146, 194, 0.25); pointer-events: none; animation: serviceOrbFloat 6s ease-in-out infinite; }
+    @keyframes serviceOrbFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    .showcase-card { position: relative; background: #101216; border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 22px; box-shadow: 0 28px 64px -18px rgba(0,0,0,0.75); }
+    .showcase-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--border-dark); margin-bottom: 14px; }
+    .code-pre { background: #07080a; border: 1px solid var(--border-dark); border-radius: 12px; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: #e5e7eb; margin: 0; overflow-x: auto; }
+    .showcase-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 14px; }
+    .s-box { background: rgba(255,255,255,0.03); border: 1px solid var(--border-dark); border-radius: 12px; padding: 12px 14px; }
+    .s-k { font-size: 0.76rem; color: #9ca3af; }
+    .s-v { font-family: 'Outfit', sans-serif; font-size: 1.35rem; font-weight: 600; color: #ffffff; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    /* Marquee Strip */
+    .marquee-band { background: #0e1014; border-top: 1px solid var(--border-dark); border-bottom: 1px solid var(--border-dark); padding: 14px 0; overflow: hidden; }
+    .marquee-track { display: flex; gap: 36px; width: max-content; animation: workMarquee 26s linear infinite; font-family: 'Outfit', sans-serif; font-size: 0.92rem; color: #9ca3af; }
+    .marquee-track span { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+    .marquee-track span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--primary); }
+    @keyframes workMarquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+    /* Light Cream & White Sections */
+    .sec-cream { background: var(--cream); color: var(--text-dark); padding: 88px 0; }
+    .sec-white { background: var(--white); color: var(--text-dark); padding: 88px 0; }
+    .sec-dark { background: var(--notch-ink); color: var(--text-light); padding: 84px 0; }
+    .sec-head { max-width: 660px; margin-bottom: 42px; }
+    .sec-head.center { margin: 0 auto 44px; text-align: center; }
+    .sec-kicker { font-size: 0.8rem; font-weight: 600; color: var(--primary); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; display: block; }
+    .sec-head h2 { font-size: clamp(1.85rem, 3.6vw, 2.75rem); font-weight: 600; line-height: 1.1; margin: 0 0 12px; }
+    .sec-head p { margin: 0; font-size: 1rem; opacity: 0.78; }
+
+    /* Bento Grid */
+    .bento-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .bento-card { background: var(--white); border: 1px solid var(--border-light); border-radius: 18px; padding: 24px; transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease; }
+    .bento-card:hover { transform: translateY(-4px); box-shadow: 0 18px 40px -18px rgba(8,8,9,0.14); border-color: rgba(9, 146, 194, 0.35); }
+    .bento-icon { width: 38px; height: 38px; border-radius: 10px; background: rgba(9, 146, 194, 0.1); color: var(--primary); display: grid; place-items: center; margin-bottom: 14px; }
+    .bento-icon svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .bento-card h3 { margin: 0 0 8px; font-size: 1.15rem; font-weight: 600; }
+    .bento-card p { margin: 0; font-size: 0.92rem; color: var(--text-muted-light); }
+
+    /* Stats Dark Band */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+    .stat-card { background: #111318; border: 1px solid var(--border-dark); border-radius: 18px; padding: 26px 22px; }
+    .stat-num { font-family: 'Outfit', sans-serif; font-size: 2.35rem; font-weight: 600; color: #ffffff; line-height: 1; font-variant-numeric: tabular-nums; }
+    .stat-lbl { font-size: 0.88rem; color: #9ca3af; margin-top: 8px; }
+
+    /* 4-Step Timeline */
+    .steps-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+    .step-card { background: var(--cream); border: 1px solid var(--border-light); border-radius: 18px; padding: 24px; }
+    .step-num { font-family: 'Outfit', sans-serif; font-size: 0.84rem; font-weight: 600; color: var(--primary); margin-bottom: 10px; }
+    .step-card h3 { margin: 0 0 8px; font-size: 1.12rem; font-weight: 600; }
+    .step-card p { margin: 0; font-size: 0.9rem; color: var(--text-muted-light); }
+
+    /* Pricing */
+    .toggle-wrap { display: inline-flex; background: var(--white); border: 1px solid var(--border-light); border-radius: 999px; padding: 4px; gap: 4px; margin-top: 18px; }
+    .toggle-btn { border: 0; background: transparent; color: var(--text-muted-light); padding: 8px 18px; border-radius: 999px; font-weight: 600; cursor: pointer; font-size: 0.86rem; }
+    .toggle-btn.active { background: var(--notch-ink); color: #ffffff; }
+    .plans-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .plan-card { background: var(--white); border: 1px solid var(--border-light); border-radius: 20px; padding: 26px; display: flex; flex-direction: column; justify-content: space-between; transition: transform 0.2s ease, box-shadow 0.2s ease; }
+    .plan-card:hover { transform: translateY(-4px); box-shadow: 0 20px 44px -20px rgba(8,8,9,0.16); }
+    .plan-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; background: rgba(9, 146, 194, 0.1); color: var(--primary); }
+    .plan-price { font-family: 'Outfit', sans-serif; font-size: 2.3rem; font-weight: 600; margin: 12px 0 4px; color: var(--text-dark); font-variant-numeric: tabular-nums; }
+    .plan-price span { font-size: 0.9rem; color: var(--text-muted-light); font-weight: 400; }
+    .plan-list { list-style: none; padding: 0; margin: 18px 0 24px; display: grid; gap: 9px; font-size: 0.9rem; color: #374151; }
+    .plan-list li::before { content: "✓ "; color: var(--primary); font-weight: 700; }
+
+    /* FAQ Accordion */
+    .faq-list { max-width: 820px; margin: 0 auto; display: grid; gap: 12px; }
+    .faq-item { border: 1px solid var(--border-light); border-radius: 14px; background: var(--cream); overflow: hidden; }
+    .faq-q { width: 100%; text-align: left; background: transparent; border: 0; padding: 18px 20px; font-family: 'Outfit', sans-serif; font-size: 1.04rem; font-weight: 600; color: var(--text-dark); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .faq-a { display: none; padding: 0 20px 18px; color: var(--text-muted-light); font-size: 0.94rem; margin: 0; }
+    .faq-item.open .faq-a { display: block; animation: heroFadeUp 0.25s ease; }
+
+    /* Footer */
+    .cta-banner { background: linear-gradient(135deg, #0d161d, #080809); border: 1px solid var(--border-dark); border-radius: 24px; padding: 48px 32px; text-align: center; margin-bottom: 56px; }
+    .cta-banner h2 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); margin: 0 0 10px; color: #fff; }
+    .cta-banner p { color: #9ca3af; margin: 0 0 24px; }
+    .footer-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 32px; padding-bottom: 40px; border-bottom: 1px solid var(--border-dark); }
+    .footer-col h4 { margin: 0 0 14px; font-size: 0.9rem; color: #ffffff; font-weight: 600; }
+    .footer-col a { display: block; color: #9ca3af; font-size: 0.88rem; margin-bottom: 9px; }
+    .footer-col a:hover { color: #ffffff; }
+    .footer-bottom { padding-top: 24px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; color: #6b7280; font-size: 0.84rem; }
+
+    /* Scroll Reveal */
+    .reveal { opacity: 0; transform: translateY(22px); transition: opacity 0.6s cubic-bezier(.22,1,.36,1), transform 0.6s cubic-bezier(.22,1,.36,1); }
+    .reveal.in { opacity: 1; transform: none; }
+
+    @media (max-width: 960px) {
+      .hero-grid, .bento-grid, .plans-grid, .footer-grid { grid-template-columns: 1fr; }
+      .stats-grid, .steps-grid { grid-template-columns: repeat(2, 1fr); }
+      .notch-links, .notch-cta { display: none; }
+      .notch-menu-btn { display: inline-grid; place-items: center; }
+    }
+    @media (max-width: 560px) {
+      .stats-grid, .steps-grid { grid-template-columns: 1fr; }
+      .hero { padding: 96px 0 56px; }
+      .sec-cream, .sec-white, .sec-dark { padding: 60px 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .site-welcome { display: none; }
+      .reveal { opacity: 1; transform: none; }
+      .marquee-track { animation: none; }
+    }
   </style>
 </head>
 <body>
-  <header class="nav">
-    <div class="wrap nav-in">
-      <a href="/" class="logo"><span class="logo-badge">W</span><span>WhatsMsg</span></a>
-      <nav class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#how-it-works">How it works</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
-      </nav>
-      <div class="nav-cta">
-        <a href="/portal" class="btn btn-outline">Sign in</a>
-        <a href="#pricing" class="btn btn-primary">View plans</a>
-      </div>
+  <div id="siteWelcome" class="site-welcome">
+    <div class="site-welcome-brand">
+      <span class="site-welcome-mark">W</span>
+      <span class="site-welcome-name">WhatsMsg</span>
     </div>
-  </header>
+  </div>
+
+  <div class="notch-shell">
+    <header class="notch-header">
+      <div class="notch-surface"></div>
+      <div class="notch-bar">
+        <a href="/" class="notch-lockup">
+          <span class="notch-mark">W</span>
+          <span>WhatsMsg</span>
+        </a>
+        <nav class="notch-links">
+          <a href="#capabilities">Capabilities</a>
+          <a href="#how-it-works">Process</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="notch-cta">
+          <a href="/portal" class="btn btn-ghost-dark btn-sm">Sign in</a>
+          <a href="#pricing" class="btn btn-primary btn-sm">Get started</a>
+        </div>
+        <button id="btnMobileNav" class="notch-menu-btn" type="button" aria-label="Menu">&#9776;</button>
+      </div>
+    </header>
+  </div>
+  <div id="mobileNav" class="mobile-nav">
+    <a href="#capabilities">Capabilities</a>
+    <a href="#how-it-works">Process</a>
+    <a href="#pricing">Pricing</a>
+    <a href="#faq">FAQ</a>
+    <a href="/portal" class="btn btn-ghost-dark btn-sm">Customer Portal</a>
+    <a href="/signup" class="btn btn-primary btn-sm">Create Account</a>
+  </div>
 
   <main>
     <section class="hero">
       <div class="wrap hero-grid">
         <div>
-          <h1>WhatsApp API workspaces for teams and developers</h1>
-          <p>Create an isolated workspace, connect your WhatsApp numbers by QR or pairing code, and send messages with per-device monthly quotas and webhooks.</p>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            <a href="#pricing" class="btn btn-primary btn-lg">View plans</a>
-            <a href="/portal" class="btn btn-outline btn-lg">Customer portal</a>
+          <span class="hero-eyebrow"><span class="live-dot"></span>Multi-Device WhatsApp API Platform</span>
+          <h1>WhatsApp API workspaces built to scale</h1>
+          <p>Launch isolated WhatsApp workspaces in minutes. Connect devices via QR or phone pairing code, enforce per-device monthly quotas, and ship reliable messaging with REST APIs and webhooks.</p>
+          <div class="hero-actions">
+            <a href="#pricing" class="btn btn-primary">View Plans</a>
+            <a href="/portal" class="btn btn-ghost-dark">Customer Portal</a>
           </div>
         </div>
-        <div class="preview-card">
-          <div class="preview-head">
-            <span style="font-size:0.88rem;font-weight:500;">POST /api/messages/send-text</span>
-            <span class="badge"><span class="status-dot"></span>201 Sent</span>
-          </div>
-          <pre class="preview-code mono" style="margin:0;">{
+        <div class="showcase-wrap">
+          <div class="orbit-ring"></div>
+          <div class="showcase-card">
+            <div class="showcase-head">
+              <span style="font-family:'Outfit',sans-serif;font-weight:500;font-size:0.92rem;">POST /api/messages/send-text</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;font-size:0.78rem;color:#34d399;"><span class="live-dot"></span>201 Sent</span>
+            </div>
+            <pre class="code-pre">{
   "chatId": "919876543210@c.us",
-  "text": "Order #WMSG-1042 confirmed"
+  "text": "Your WhatsMsg workspace is active."
 }</pre>
-          <div class="preview-stat">
-            <div class="mini-box"><div class="mini-label">Linked devices</div><div class="mini-val">2 / 3</div></div>
-            <div class="mini-box"><div class="mini-label">Monthly send quota</div><div class="mini-val">4,120 / 5,000</div></div>
+            <div class="showcase-stats">
+              <div class="s-box"><div class="s-k">Connected devices</div><div class="s-v">2 / 3 Slots</div></div>
+              <div class="s-box"><div class="s-k">Monthly send quota</div><div class="s-v">4,120 / 5,000</div></div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="features" class="sec">
+    <div class="marquee-band">
+      <div class="marquee-track">
+        <span>Baileys WebSocket Engine</span>
+        <span>Isolated Customer Workspaces</span>
+        <span>Per-Device Send &amp; Receive Quotas</span>
+        <span>Signed Webhooks</span>
+        <span>Live Chats Inbox</span>
+        <span>Number Registration Checker</span>
+        <span>Reusable Message Templates</span>
+        <span>Manual UPI + Instant Activation</span>
+        <span>Baileys WebSocket Engine</span>
+        <span>Isolated Customer Workspaces</span>
+        <span>Per-Device Send &amp; Receive Quotas</span>
+        <span>Signed Webhooks</span>
+        <span>Live Chats Inbox</span>
+        <span>Number Registration Checker</span>
+      </div>
+    </div>
+
+    <section id="capabilities" class="sec-cream">
       <div class="wrap">
-        <div class="sec-head">
-          <h2>Built for predictable multi-device messaging</h2>
-          <p>Every workspace runs with its own sessions, API keys, webhooks, and plan limits.</p>
+        <div class="sec-head reveal">
+          <span class="sec-kicker">Capabilities</span>
+          <h2>Everything for WhatsApp scale, one workspace</h2>
+          <p>Only the capabilities included in your subscribed plan are unlocked inside your dedicated workspace.</p>
         </div>
-        <div class="grid-3">
-          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">REST API &amp; webhooks</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Send text, media, and OTPs using your workspace <code>x-api-key</code> and receive real-time webhook events.</p></div>
-          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">Per-device quotas</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Track monthly Send and Receive usage per linked device with automatic cycle resets.</p></div>
-          <div class="card"><h3 style="margin:0 0 8px;font-size:1rem;font-weight:500;">Templates, bulk &amp; plugins</h3><p style="color:var(--ink-2);margin:0;font-size:0.9rem;">Run capped bulk campaigns, reusable templates, and automation plugins gated by your plan.</p></div>
+        <div class="bento-grid">
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+            <h3>REST API &amp; Webhooks</h3>
+            <p>Send text, media, and OTPs via <code>x-api-key</code> and receive real-time webhook callbacks on your endpoint.</p>
+          </div>
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
+            <h3>QR &amp; Pairing Code</h3>
+            <p>Link WhatsApp devices directly from your portal with QR scan or 8-digit phone pairing code.</p>
+          </div>
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+            <h3>Live Chats Inbox</h3>
+            <p>Read active conversations and reply to customers straight from your workspace portal.</p>
+          </div>
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="m8 11 2 2 4-4"/></svg></div>
+            <h3>Number Checker</h3>
+            <p>Verify whether a phone number is active on WhatsApp before dispatching campaigns.</p>
+          </div>
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+            <h3>Message Templates</h3>
+            <p>Create and manage reusable message templates per device for consistent customer replies.</p>
+          </div>
+          <div class="bento-card reveal">
+            <div class="bento-icon"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
+            <h3>UPI QR &amp; UTR Billing</h3>
+            <p>Simple transparent UPI payments with UTR submission and instant workspace activation on approval.</p>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="how-it-works" class="sec">
+    <section class="sec-dark">
       <div class="wrap">
-        <div class="sec-head">
-          <h2>Three steps to go live</h2>
+        <div class="sec-head center reveal">
+          <span class="sec-kicker">Architecture</span>
+          <h2>Built for reliable delivery</h2>
+          <p>Lightweight WebSocket sessions with strict workspace isolation.</p>
         </div>
-        <div class="grid-3">
-          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">01</div><strong style="font-weight:500;">Choose a plan</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Compare monthly or yearly plans by device slots, Send/Receive quotas, and features.</p></div>
-          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">02</div><strong style="font-weight:500;">Pay via UPI &amp; submit UTR</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Scan the UPI QR in your portal, submit your UTR reference, and get activated after approval.</p></div>
-          <div class="card"><div style="color:var(--muted);font-size:0.8rem;margin-bottom:6px;">03</div><strong style="font-weight:500;">Connect your device</strong><p style="color:var(--ink-2);margin:8px 0 0;font-size:0.9rem;">Pair via QR code or 8-digit phone code and start sending from the tester or REST API.</p></div>
+        <div class="stats-grid">
+          <div class="stat-card reveal"><div class="stat-num">100%</div><div class="stat-lbl">Workspace session &amp; API key isolation</div></div>
+          <div class="stat-card reveal"><div class="stat-num">0</div><div class="stat-lbl">Browser overhead with Baileys engine</div></div>
+          <div class="stat-card reveal"><div class="stat-num">30d</div><div class="stat-lbl">Automatic monthly quota cycle resets</div></div>
+          <div class="stat-card reveal"><div class="stat-num">24/7</div><div class="stat-lbl">Real-time webhook event delivery</div></div>
         </div>
       </div>
     </section>
 
-    <section id="pricing" class="sec">
+    <section id="how-it-works" class="sec-white">
       <div class="wrap">
-        <div class="sec-head center">
+        <div class="sec-head reveal">
+          <span class="sec-kicker">Process</span>
+          <h2>Hello today, live in minutes</h2>
+          <p>Four clear steps from signup to sending your first WhatsApp API message.</p>
+        </div>
+        <div class="steps-grid">
+          <div class="step-card reveal"><div class="step-num">01</div><h3>Choose a plan</h3><p>Compare monthly or yearly plans based on device slots, Send/Receive quotas, and features.</p></div>
+          <div class="step-card reveal"><div class="step-num">02</div><h3>Pay via UPI</h3><p>Scan the UPI QR inside your portal and submit your 12-digit UTR transaction reference.</p></div>
+          <div class="step-card reveal"><div class="step-num">03</div><h3>Admin approval</h3><p>Your subscription activates and unlocks your workspace API key and device pairing.</p></div>
+          <div class="step-card reveal"><div class="step-num">04</div><h3>Pair &amp; send</h3><p>Scan the WhatsApp QR code and send messages from the portal or REST API.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="sec-cream">
+      <div class="wrap">
+        <div class="sec-head center reveal">
+          <span class="sec-kicker">Pricing</span>
           <h2>Published plans</h2>
-          <p>Live pricing from published plans. Monthly quotas reset every billing cycle.</p>
+          <p>Live pricing directly from published plans. Monthly quotas reset every billing cycle.</p>
           <div class="toggle-wrap" role="tablist" aria-label="Billing Period">
             <button type="button" class="toggle-btn active" id="btnMonthly">Monthly</button>
             <button type="button" class="toggle-btn" id="btnYearly">Yearly</button>
           </div>
         </div>
-        <div id="plansGrid" class="grid-3">
-          <div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">Loading published plans...</div>
+        <div id="plansGrid" class="plans-grid">
+          <div class="plan-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted-light);">Loading published plans...</div>
         </div>
       </div>
     </section>
 
-    <section id="faq" class="sec">
+    <section id="faq" class="sec-white">
       <div class="wrap">
-        <div class="sec-head">
+        <div class="sec-head center reveal">
+          <span class="sec-kicker">FAQ</span>
           <h2>Frequently asked questions</h2>
         </div>
-        <div class="grid-2">
-          <div class="faq-item"><h4>How does per-device quota work?</h4><p>Each linked WhatsApp device gets its own monthly Send and Receive limit. Even on Yearly plans, quotas reset every subscription month.</p></div>
-          <div class="faq-item"><h4>What happens if Receive limit is reached?</h4><p>Your WhatsApp session stays connected, while new incoming messages are paused from dashboard, API, webhooks and automation until reset.</p></div>
-          <div class="faq-item"><h4>Is my workspace isolated?</h4><p>Yes. Your sessions, chats, API keys, webhooks, templates and jobs are strictly isolated to your workspace.</p></div>
-          <div class="faq-item"><h4>When does my plan activate after UPI payment?</h4><p>Once payment is verified by our payment gateway webhook, your workspace subscription unlocks automatically.</p></div>
+        <div class="faq-list">
+          <div class="faq-item open"><button class="faq-q" type="button"><span>How does per-device quota work?</span><span>+</span></button><p class="faq-a">Each linked WhatsApp device gets its own monthly Send and Receive limit. Even on Yearly plans, quotas reset every subscription month.</p></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span>What happens if Receive limit is reached?</span><span>+</span></button><p class="faq-a">Your WhatsApp session stays connected, while new incoming messages are paused from dashboard, API, webhooks and automation until reset.</p></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span>Is my workspace isolated?</span><span>+</span></button><p class="faq-a">Yes. Your sessions, chats, API keys, webhooks, templates and jobs are strictly isolated to your workspace.</p></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span>How does plan activation work after UPI payment?</span><span>+</span></button><p class="faq-a">Pay using the UPI QR in your portal, submit your UTR transaction reference, and your workspace activates as soon as Admin approves the payment.</p></div>
         </div>
       </div>
     </section>
   </main>
 
-  <footer>
-    <div class="wrap">WhatsMsg SaaS Platform &middot; <a href="/portal">Customer Portal</a> &middot; <a href="/login">Operator Console</a></div>
+  <footer class="sec-dark" style="padding:64px 0 36px;">
+    <div class="wrap">
+      <div class="cta-banner reveal">
+        <h2>Let's launch your WhatsApp workspace.</h2>
+        <p>Create your account, pick a plan, and connect your first WhatsApp device in minutes.</p>
+        <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
+          <a href="/signup" class="btn btn-primary">Create Account</a>
+          <a href="/portal" class="btn btn-white">Open Customer Portal</a>
+        </div>
+      </div>
+
+      <div class="footer-grid">
+        <div class="footer-col">
+          <div class="notch-lockup" style="margin-bottom:12px;"><span class="notch-mark">W</span><span>WhatsMsg</span></div>
+          <p style="color:#9ca3af;font-size:0.88rem;max-width:34ch;margin:0;">Multi-device WhatsApp API, live chats, templates, and webhooks with isolated customer workspaces.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Platform</h4>
+          <a href="#capabilities">Capabilities</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </div>
+        <div class="footer-col">
+          <h4>Workspace</h4>
+          <a href="/portal">Customer Portal</a>
+          <a href="/signup">Create Account</a>
+          <a href="/portal">API &amp; Docs</a>
+        </div>
+        <div class="footer-col">
+          <h4>Administration</h4>
+          <a href="/login">Operator Console</a>
+          <a href="/admin/plans">Plan Builder</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 WhatsMsg. All rights reserved.</span>
+        <span>Built for reliable WhatsApp automation</span>
+      </div>
+    </div>
   </footer>
 
   <script nonce="${n}">
     (function () {
+      setTimeout(function () {
+        var w = document.getElementById('siteWelcome');
+        if (w) w.classList.add('done');
+      }, 650);
+
+      var btnMNav = document.getElementById('btnMobileNav');
+      var mNav = document.getElementById('mobileNav');
+      if (btnMNav && mNav) {
+        btnMNav.addEventListener('click', function () { mNav.classList.toggle('open'); });
+        mNav.querySelectorAll('a').forEach(function (a) { a.addEventListener('click', function () { mNav.classList.remove('open'); }); });
+      }
+
+      document.querySelectorAll('.faq-q').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          btn.parentElement.classList.toggle('open');
+        });
+      });
+
+      if ('IntersectionObserver' in window) {
+        var obs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (en) {
+            if (en.isIntersecting) { en.target.classList.add('in'); obs.unobserve(en.target); }
+          });
+        }, { threshold: 0.12 });
+        document.querySelectorAll('.reveal').forEach(function (el) { obs.observe(el); });
+      } else {
+        document.querySelectorAll('.reveal').forEach(function (el) { el.classList.add('in'); });
+      }
+
       let period = 'monthly';
       let allPlans = [];
       const grid = document.getElementById('plansGrid');
@@ -217,18 +529,18 @@ export function renderLandingHtml(nonce: string): string {
       function renderPlans() {
         const list = allPlans.filter(function (p) { return p.billingPeriod === period; });
         if (!list.length) {
-          grid.innerHTML = '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">No published ' + esc(period) + ' plans are available yet. Please check back soon or contact support.</div>';
+          grid.innerHTML = '<div class="plan-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted-light);">No published ' + esc(period) + ' plans are available yet. Please check back soon.</div>';
           return;
         }
         grid.innerHTML = list.map(function (p) {
           const enabledFeatures = Object.keys(p.features || {}).filter(function (k) { return p.features[k]; });
           const enabledPlugins = Object.keys(p.plugins || {}).filter(function (k) { return p.plugins[k]; });
           const suffix = p.billingPeriod === 'yearly' ? '/year' : '/month';
-          return '<div class="card plan-card">'
+          return '<div class="plan-card">'
             + '<div>'
-            + '<span class="badge">' + esc(p.billingPeriod.toUpperCase()) + '</span>'
-            + '<h3 style="margin:12px 0 4px;">' + esc(p.name) + '</h3>'
-            + '<p style="margin:0;color:var(--muted);font-size:0.88rem;">' + esc(p.description || '') + '</p>'
+            + '<span class="plan-badge">' + esc(p.billingPeriod.toUpperCase()) + '</span>'
+            + '<h3 style="margin:12px 0 4px;font-size:1.3rem;">' + esc(p.name) + '</h3>'
+            + '<p style="margin:0;color:var(--text-muted-light);font-size:0.88rem;">' + esc(p.description || '') + '</p>'
             + '<div class="plan-price">&#8377;' + Number(p.priceInr || 0).toLocaleString('en-IN') + ' <span>' + suffix + '</span></div>'
             + '<ul class="plan-list">'
             + '<li>' + Number(p.deviceLimit || 1) + ' Linked WhatsApp Device(s)</li>'
@@ -264,7 +576,7 @@ export function renderLandingHtml(nonce: string): string {
           renderPlans();
         })
         .catch(function () {
-          grid.innerHTML = '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted);">Unable to load pricing right now.</div>';
+          grid.innerHTML = '<div class="plan-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted-light);">Unable to load pricing right now.</div>';
         });
     })();
   </script>
