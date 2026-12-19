@@ -22,12 +22,34 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 @Injectable()
 export class SaasThemeService {
+  private tableEnsured = false;
+
   constructor(
     @InjectRepository(SaasSiteSettings, 'data')
     private readonly repo: Repository<SaasSiteSettings>,
   ) {}
 
+  private async ensureTable(): Promise<void> {
+    if (this.tableEnsured) return;
+    const isPg = this.repo.manager.connection.options.type === 'postgres';
+    const tsType = isPg ? 'timestamp with time zone' : 'datetime';
+    const boolDefault = isPg ? 'true' : '1';
+    await this.repo.query(`
+      CREATE TABLE IF NOT EXISTS "saas_site_settings" (
+        "id" varchar(32) NOT NULL DEFAULT 'global' PRIMARY KEY,
+        "activeTheme" varchar(40) NOT NULL DEFAULT 'default',
+        "themeEnabled" boolean NOT NULL DEFAULT ${boolDefault},
+        "bannerMessage" varchar(140) NOT NULL DEFAULT '',
+        "scheduledStart" varchar(16) NOT NULL DEFAULT '',
+        "scheduledEnd" varchar(16) NOT NULL DEFAULT '',
+        "updatedAt" ${tsType} NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    this.tableEnsured = true;
+  }
+
   private async ensureRow(): Promise<SaasSiteSettings> {
+    await this.ensureTable();
     let row = await this.repo.findOne({ where: { id: 'global' } });
     if (!row) {
       row = this.repo.create({

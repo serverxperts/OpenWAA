@@ -79,22 +79,27 @@ export function renderAdminPlansHtml(nonce: string): string {
     .ft-toggle-row input { width: 18px; height: 18px; accent-color: var(--brand); cursor: pointer; }
     .ft-schedule-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
     .ft-schedule-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; align-items: end; }
-    .ft-banner-row { display: flex; gap: 8px; }
+    .ft-banner-row { display: flex; gap: 8px; align-items: center; }
+    .ft-banner-row .btn { white-space: nowrap; flex-shrink: 0; }
     .ft-actions-row { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
     .ft-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
     .ft-search { max-width: 300px; }
     .ft-view-toggle { display: inline-flex; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 4px; }
     .ft-view-btn { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
     .ft-view-btn.is-active { background: var(--inp); color: var(--ink); }
-    .ft-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+    .ft-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
     .ft-grid.is-list { grid-template-columns: 1fr; gap: 8px; }
-    .ft-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; transition: border-color 0.16s ease; }
-    .ft-card.is-selected { border-color: var(--brand); }
+    .ft-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; transition: border-color 0.16s ease, transform 0.16s ease; }
+    .ft-card:hover { border-color: rgba(237,237,237,0.22); transform: translateY(-2px); }
+    .ft-card.is-selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
     .ft-grid.is-list .ft-card { flex-direction: row; align-items: center; padding: 10px 14px; }
-    .ft-thumb { height: 76px; border-radius: 9px; padding: 10px; display: flex; align-items: flex-end; justify-content: space-between; border: 1px solid rgba(255,255,255,0.08); background: var(--sw-bg, #232325); }
-    .ft-grid.is-list .ft-thumb { width: 96px; height: 42px; flex-shrink: 0; padding: 6px; }
-    .ft-dots { display: inline-flex; gap: 5px; background: rgba(0,0,0,0.28); padding: 4px 7px; border-radius: 999px; }
-    .ft-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); }
+    .ft-thumb { position: relative; height: 84px; border-radius: 9px; padding: 10px; display: flex; align-items: flex-end; justify-content: space-between; border: 1px solid rgba(255,255,255,0.1); background: var(--sw-bg, #232325); overflow: hidden; }
+    .ft-thumb-pill { position: relative; z-index: 2; font-size: 0.72rem; font-weight: 700; color: #111827; background: rgba(255,255,255,0.92); padding: 3px 9px; border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,0.14); }
+    .ft-thumb-active { position: absolute; top: 8px; right: 8px; z-index: 2; }
+    .ft-grid.is-list .ft-thumb { width: 108px; height: 42px; flex-shrink: 0; padding: 6px; }
+    .ft-grid.is-list .ft-thumb-pill { display: none; }
+    .ft-dots { position: relative; z-index: 2; display: inline-flex; gap: 5px; background: rgba(255,255,255,0.88); padding: 4px 7px; border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
+    .ft-dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15); }
     .ft-dot-1 { background: var(--sw-1, #fff); }
     .ft-dot-2 { background: var(--sw-2, #ea580c); }
     .ft-dot-3 { background: var(--sw-3, #111); }
@@ -887,8 +892,9 @@ export function renderAdminPlansHtml(nonce: string): string {
           var isLive = themeState.active_theme === t.id;
           var isSel = selectedThemeId === t.id;
           return '<div class="ft-card' + (isSel ? ' is-selected' : '') + '" data-swatch-theme="' + esc(t.id) + '">'
-            + '<div class="ft-thumb"><div class="ft-dots"><span class="ft-dot ft-dot-1"></span><span class="ft-dot ft-dot-2"></span><span class="ft-dot ft-dot-3"></span></div>'
-            + (isLive ? '<span class="badge">Active</span>' : '')
+            + '<div class="ft-thumb"><span class="ft-thumb-pill">' + esc(t.name) + '</span>'
+            + '<div class="ft-dots"><span class="ft-dot ft-dot-1"></span><span class="ft-dot ft-dot-2"></span><span class="ft-dot ft-dot-3"></span></div>'
+            + (isLive ? '<span class="badge ft-thumb-active">Active</span>' : '')
             + '</div>'
             + '<div class="ft-card-body">'
             + '<div class="ft-card-head"><h4 class="ft-card-name">' + esc(t.name) + '</h4><span class="ft-card-tag">' + esc(t.tag) + '</span></div>'
@@ -903,12 +909,21 @@ export function renderAdminPlansHtml(nonce: string): string {
       }
 
       async function loadThemeSettings() {
-        var res = await api('/api/saas/admin/theme', { method: 'POST', body: JSON.stringify({ action: 'get' }) });
-        if (!res.ok) return;
-        themeState = await res.json();
-        selectedThemeId = themeState.active_theme || 'default';
         renderThemeStatus();
         renderThemeCards();
+        try {
+          var res = await api('/api/saas/admin/theme', { method: 'POST', body: JSON.stringify({ action: 'get' }) });
+          if (!res.ok) {
+            showThemeToast('Could not load saved theme from server');
+            return;
+          }
+          themeState = await res.json();
+          selectedThemeId = themeState.active_theme || 'default';
+          renderThemeStatus();
+          renderThemeCards();
+        } catch (e) {
+          showThemeToast('Network error loading theme settings');
+        }
       }
 
       async function saveThemeSettings(overrideEnabled) {
