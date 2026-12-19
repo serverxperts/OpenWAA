@@ -1,4 +1,4 @@
-import { buildFestivalThemesCss } from './festival-themes';
+import { buildFestivalThemesCss, getFestivalCornerArtJs } from './festival-themes';
 
 function escAttr(v: string): string {
   return String(v || '').replace(/[&"'<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[c] || c));
@@ -116,10 +116,10 @@ export function renderLandingHtml(nonce: string): string {
     /* Signature Notch Navbar */
     .notch-shell { position: fixed; top: 0; left: 0; right: 0; z-index: 80; display: flex; justify-content: center; padding: 0 24px; pointer-events: none; }
     .notch-header { position: relative; isolation: isolate; width: min(940px, calc(100vw - 48px)); color: #f5f5f7; pointer-events: auto; }
-    .notch-surface { position: absolute; inset: 0; z-index: -1; border-radius: 0 0 24px 24px; background: rgba(8, 8, 9, 0.94); backdrop-filter: blur(14px); box-shadow: 0 12px 32px -14px rgba(0,0,0,0.7), inset 0 -1px rgba(255,255,255,0.1); }
+    .notch-surface { position: absolute; inset: 0; z-index: -1; border-radius: 0 0 24px 24px; background: var(--fest-notch, rgba(8, 8, 9, 0.94)); backdrop-filter: blur(14px); box-shadow: 0 12px 32px -14px rgba(0,0,0,0.7), inset 0 -1px rgba(255,255,255,0.1); transition: background 0.35s ease; }
     .notch-surface:before, .notch-surface:after { content: ""; position: absolute; top: 0; width: 22px; height: 22px; pointer-events: none; }
-    .notch-surface:before { left: -22px; background: radial-gradient(circle at 0 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
-    .notch-surface:after { right: -22px; background: radial-gradient(circle at 100% 100%, transparent 22px, rgba(8,8,9,0.94) 22.5px); }
+    .notch-surface:before { left: -22px; background: radial-gradient(circle at 0 100%, transparent 22px, var(--fest-notch, rgba(8,8,9,0.94)) 22.5px); }
+    .notch-surface:after { right: -22px; background: radial-gradient(circle at 100% 100%, transparent 22px, var(--fest-notch, rgba(8,8,9,0.94)) 22.5px); }
     .notch-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 54px; padding: 0 22px; }
     .notch-lockup { display: inline-flex; align-items: center; gap: 9px; font-family: 'Outfit', sans-serif; font-weight: 600; font-size: 1rem; color: #f5f5f7; }
     .notch-mark { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; display: block; }
@@ -143,16 +143,29 @@ export function renderLandingHtml(nonce: string): string {
 
     /* Centered Alphenex-style Hero (.hx-hero) + Festival Theme Layer */
     ${buildFestivalThemesCss()}
-    .hx-hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 92svh; padding: clamp(120px, 16vh, 168px) 24px 72px; overflow: hidden; background: var(--fest-hero-bg, linear-gradient(180deg, var(--cream) 0%, var(--cream) 58%, var(--white) 100%)); color: var(--fest-ink, var(--text-dark)); text-align: center; transition: background 0.35s ease, color 0.35s ease; }
-    .fest-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
-    .fest-halo { position: absolute; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 68% 58% at 50% 50%, var(--fest-halo, transparent) 0%, transparent 72%); }
-    .fest-corner { position: absolute; pointer-events: none; opacity: 0.92; }
-    .fest-corner--tl { top: 56px; left: 0; width: clamp(120px, 16vw, 220px); }
-    .fest-corner--tr { top: 56px; right: 0; width: clamp(120px, 16vw, 220px); transform: scaleX(-1); }
+    .hx-hero { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 92svh; padding: clamp(120px, 16vh, 168px) 24px 72px; overflow: hidden; background: var(--fest-hero-bg, radial-gradient(ellipse 78% 68% at 50% 45%, #FFFFFF 0%, var(--cream) 60%, #ECECE4 100%)); color: var(--fest-ink, var(--text-dark)); text-align: center; transition: background 0.35s ease, color 0.35s ease; }
+    .hx-hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 110px; z-index: 2; pointer-events: none; background: linear-gradient(180deg, transparent 0%, var(--cream) 96%); }
+    html[data-theme="eid"] .hx-hero::after,
+    html[data-theme="maha-shivratri"] .hx-hero::after,
+    html[data-theme="karwa-chauth"] .hx-hero::after { display: none; }
+    .fest-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+    .fest-halo { position: absolute; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(56% 52% at 50% 44%, var(--fest-halo, transparent) 0%, transparent 85%); }
+    .fest-sparkles { display: none; position: absolute; inset: 0; pointer-events: none; z-index: 1; background-image: radial-gradient(2.2px 2.2px at 12% 24%, rgba(251,191,36,0.9), transparent), radial-gradient(2px 2px at 86% 22%, rgba(255,255,255,0.9), transparent), radial-gradient(2.4px 2.4px at 18% 72%, rgba(251,191,36,0.8), transparent), radial-gradient(2px 2px at 84% 76%, rgba(251,191,36,0.85), transparent), radial-gradient(1.8px 1.8px at 8% 48%, rgba(255,255,255,0.8), transparent), radial-gradient(2px 2px at 92% 52%, rgba(251,191,36,0.8), transparent); animation: wmSparklePulse 4.5s ease-in-out infinite alternate; }
+    html[data-theme]:not([data-theme="default"]) .fest-sparkles { display: block; }
+    @keyframes wmSparklePulse { from { opacity: 0.45; transform: scale(1); } to { opacity: 0.95; transform: scale(1.012); } }
+    .fest-corner { position: absolute; pointer-events: none; opacity: 0.94; }
+    .fest-corner--tl { top: 48px; left: 0; width: clamp(140px, 19vw, 270px); }
+    .fest-corner--tr { top: 48px; right: 0; width: clamp(140px, 19vw, 270px); transform: scaleX(-1); }
     .fest-corner--bl { bottom: 0; left: 0; width: clamp(130px, 18vw, 240px); }
     .fest-corner--br { bottom: 0; right: 0; width: clamp(130px, 18vw, 240px); transform: scaleX(-1); }
-    .fest-banner { display: none; align-items: center; justify-content: center; gap: 8px; max-width: 680px; margin: 0 auto 16px; padding: 7px 16px; border-radius: 999px; background: var(--fest-banner-bg, rgba(255,247,237,0.94)); color: var(--fest-banner-ink, #9A3412); border: 1px solid var(--fest-banner-line, rgba(234,88,12,0.28)); font-size: 0.84rem; font-weight: 500; line-height: 1.4; }
+    .fest-banner { display: none; align-items: center; justify-content: center; gap: 8px; max-width: 680px; margin: 0 auto 18px; padding: 7px 16px; border-radius: 999px; background: var(--fest-banner-bg, #FFEDD5); color: var(--fest-banner-ink, #9A3412); border: 1px solid var(--fest-banner-line, rgba(234,88,12,0.28)); box-shadow: 0 8px 20px -12px rgba(18,14,13,0.22); font-size: 0.84rem; font-weight: 500; line-height: 1.4; }
     .fest-banner.is-visible { display: inline-flex; }
+    .fest-banner-spark { color: var(--fest-accent, #EA580C); font-size: 0.9rem; line-height: 1; }
+    @media (max-width: 760px) {
+      .fest-halo { background: radial-gradient(84% 72% at 50% 45%, var(--fest-halo, transparent) 0%, transparent 92%); }
+      .fest-corner--tl, .fest-corner--bl { -webkit-mask-image: linear-gradient(to right, #000 38%, transparent 96%); mask-image: linear-gradient(to right, #000 38%, transparent 96%); }
+      .fest-corner--tr, .fest-corner--br { -webkit-mask-image: linear-gradient(to right, #000 38%, transparent 96%); mask-image: linear-gradient(to right, #000 38%, transparent 96%); }
+    }
     .hx-hero-copy { position: relative; z-index: 3; max-width: 980px; }
     .hx-eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; background: var(--white); border: 1px solid var(--border-light); font-size: 0.82rem; font-weight: 500; color: var(--text-muted-light); animation: heroFadeUp 0.6s ease both; }
     .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16); }
@@ -284,7 +297,7 @@ export function renderLandingHtml(nonce: string): string {
       .site-welcome { display: none; }
       .reveal { opacity: 1; transform: none; }
       .marquee-track { animation: none; }
-      .hx-tile, .fx-float, .hx-toggle, .hx-toggle i { animation: none; }
+      .hx-tile, .fx-float, .hx-toggle, .hx-toggle i, .fest-sparkles { animation: none; }
     }
   </style>
 </head>
@@ -330,6 +343,7 @@ export function renderLandingHtml(nonce: string): string {
   <main>
     <section class="hx-hero">
       <div id="festOverlay" class="fest-overlay" aria-hidden="true"></div>
+      <div class="fest-sparkles" aria-hidden="true"></div>
       <div class="fest-halo" aria-hidden="true"></div>
       <div class="hx-tile hx-tile--tl" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
       <div class="hx-tile hx-tile--midl" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
@@ -339,7 +353,7 @@ export function renderLandingHtml(nonce: string): string {
       <div class="hx-tile hx-tile--br" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
 
       <div class="hx-hero-copy">
-        <div id="festBanner" class="fest-banner" role="status" aria-live="polite"></div>
+        <div id="festBanner" class="fest-banner" role="status" aria-live="polite"><span class="fest-banner-spark" aria-hidden="true">&#10022;</span><span id="festBannerText"></span></div>
         <span class="hx-eyebrow"><span class="live-dot"></span>Multi-Device WhatsApp API Platform</span>
         <h1 class="hx-title">
           WhatsApp<span class="hx-toggle" aria-hidden="true"><i></i></span>API Platform<br />
@@ -625,43 +639,7 @@ export function renderLandingHtml(nonce: string): string {
           grid.innerHTML = '<div class="plan-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted-light);">Unable to load pricing right now.</div>';
         });
 
-      function buildCornerSvg(themeId) {
-        if (!themeId || themeId === 'default') return '';
-        var palettes = {
-          diwali: ['#F59E0B', '#EA580C', '#FDE68A'],
-          holi: ['#EC4899', '#F59E0B', '#06B6D4'],
-          eid: ['#FBBF24', '#10B981', '#FDE68A'],
-          'durga-puja': ['#DC2626', '#D97706', '#FEF08A'],
-          'chhath-puja': ['#F97316', '#EAB308', '#FED7AA'],
-          'christmas-new-year': ['#15803D', '#B91C1C', '#FBBF24'],
-          'raksha-bandhan': ['#E11D48', '#F59E0B', '#FECDD3'],
-          'ganesh-chaturthi': ['#EA580C', '#FACC15', '#FED7AA'],
-          janmashtami: ['#1D4ED8', '#F59E0B', '#93C5FD'],
-          'makar-sankranti': ['#0284C7', '#F59E0B', '#EF4444'],
-          gurpurab: ['#D97706', '#F59E0B', '#FDE68A'],
-          onam: ['#D97706', '#15803D', '#FDE047'],
-          'baisakhi-lohri': ['#EA580C', '#EAB308', '#FDE047'],
-          'maha-shivratri': ['#818CF8', '#F59E0B', '#C7D2FE'],
-          'basant-panchami': ['#EAB308', '#CA8A04', '#FEF08A'],
-          'karwa-chauth': ['#F43F5E', '#FBBF24', '#FECDD3']
-        };
-        var p = palettes[themeId] || palettes.diwali;
-        var topGarland = '<svg class="fest-corner fest-corner--tl" viewBox="0 0 220 140" fill="none">'
-          + '<path d="M0 0 Q70 55 150 18 Q185 2 220 0 L220 0 L0 0 Z" fill="' + p[2] + '" opacity="0.22"/>'
-          + '<path d="M0 10 Q68 62 156 18" stroke="' + p[0] + '" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.75"/>'
-          + '<circle cx="38" cy="36" r="10" fill="' + p[0] + '" opacity="0.82"/>'
-          + '<circle cx="82" cy="42" r="8" fill="' + p[1] + '" opacity="0.85"/>'
-          + '<circle cx="124" cy="32" r="9" fill="' + p[0] + '" opacity="0.78"/>'
-          + '<circle cx="164" cy="18" r="6" fill="' + p[1] + '" opacity="0.75"/>'
-          + '</svg>';
-        var bottomGlow = '<svg class="fest-corner fest-corner--bl" viewBox="0 0 240 160" fill="none">'
-          + '<circle cx="44" cy="128" r="68" fill="' + p[0] + '" opacity="0.16"/>'
-          + '<circle cx="105" cy="142" r="42" fill="' + p[1] + '" opacity="0.14"/>'
-          + '<path d="M22 134 C34 118 54 118 66 134 C54 144 34 144 22 134 Z" fill="' + p[1] + '" opacity="0.75"/>'
-          + '<path d="M44 102 C48 111 52 117 44 121 C36 117 40 111 44 102 Z" fill="' + p[0] + '" opacity="0.92"/>'
-          + '</svg>';
-        return topGarland + topGarland.replace('fest-corner--tl', 'fest-corner--tr') + bottomGlow + bottomGlow.replace('fest-corner--bl', 'fest-corner--br');
-      }
+      ${getFestivalCornerArtJs()}
 
       function applyFestivalTheme(cfg) {
         var eff = (cfg && cfg.effective_theme) ? cfg.effective_theme : 'default';
@@ -669,13 +647,14 @@ export function renderLandingHtml(nonce: string): string {
         var overlayEl = document.getElementById('festOverlay');
         if (overlayEl) overlayEl.innerHTML = buildCornerSvg(eff);
         var bannerEl = document.getElementById('festBanner');
-        if (bannerEl) {
+        var bannerTxtEl = document.getElementById('festBannerText');
+        if (bannerEl && bannerTxtEl) {
           var msg = (cfg && cfg.banner_message) ? String(cfg.banner_message).trim() : '';
           if (eff !== 'default' && msg) {
-            bannerEl.textContent = msg;
+            bannerTxtEl.textContent = msg;
             bannerEl.classList.add('is-visible');
           } else {
-            bannerEl.textContent = '';
+            bannerTxtEl.textContent = '';
             bannerEl.classList.remove('is-visible');
           }
         }

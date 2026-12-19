@@ -1,4 +1,4 @@
-import { FESTIVAL_THEMES, buildFestivalThemesCss } from './festival-themes';
+import { FESTIVAL_THEMES, buildFestivalThemesCss, getFestivalCornerArtJs } from './festival-themes';
 
 function escAttr(v: string): string {
   return String(v || '').replace(/[&"'<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[c] || c));
@@ -93,7 +93,19 @@ export function renderAdminPlansHtml(nonce: string): string {
     .ft-card:hover { border-color: rgba(237,237,237,0.22); transform: translateY(-2px); }
     .ft-card.is-selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
     .ft-grid.is-list .ft-card { flex-direction: row; align-items: center; padding: 10px 14px; }
-    .ft-thumb { position: relative; height: 84px; border-radius: 9px; padding: 10px; display: flex; align-items: flex-end; justify-content: space-between; border: 1px solid rgba(255,255,255,0.1); background: var(--sw-bg, #232325); overflow: hidden; }
+    .ft-thumb { position: relative; height: 88px; border-radius: 9px; padding: 10px; display: flex; align-items: flex-end; justify-content: space-between; border: 1px solid rgba(255,255,255,0.1); background: var(--sw-bg, #232325); overflow: hidden; }
+    .ft-thumb-art { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+    .ft-thumb-art .fest-corner { position: absolute; pointer-events: none; opacity: 0.9; }
+    .ft-thumb-art .fest-corner--tl { top: 0; left: 0; width: 46%; }
+    .ft-thumb-art .fest-corner--tr { top: 0; right: 0; width: 46%; transform: scaleX(-1); }
+    .ft-thumb-art .fest-corner--bl, .ft-thumb-art .fest-corner--br { display: none; }
+    .ft-grid.is-list .ft-thumb-art { display: none; }
+    .ft-preview-stage .fest-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+    .ft-preview-stage .fest-corner { position: absolute; pointer-events: none; opacity: 0.92; }
+    .ft-preview-stage .fest-corner--tl { top: 0; left: 0; width: 175px; }
+    .ft-preview-stage .fest-corner--tr { top: 0; right: 0; width: 175px; transform: scaleX(-1); }
+    .ft-preview-stage .fest-corner--bl { bottom: 0; left: 0; width: 160px; }
+    .ft-preview-stage .fest-corner--br { bottom: 0; right: 0; width: 160px; transform: scaleX(-1); }
     .ft-thumb-pill { position: relative; z-index: 2; font-size: 0.72rem; font-weight: 700; color: #111827; background: rgba(255,255,255,0.92); padding: 3px 9px; border-radius: 999px; box-shadow: 0 2px 6px rgba(0,0,0,0.14); }
     .ft-thumb-active { position: absolute; top: 8px; right: 8px; z-index: 2; }
     .ft-grid.is-list .ft-thumb { width: 108px; height: 42px; flex-shrink: 0; padding: 6px; }
@@ -363,6 +375,7 @@ export function renderAdminPlansHtml(nonce: string): string {
       <button type="button" id="ftDialogCloseBtn" class="btn btn-outline">Close</button>
     </div>
     <div id="ftPreviewStage" class="ft-preview-stage">
+      <div id="ftPreviewOverlay" class="fest-overlay" aria-hidden="true"></div>
       <div class="ft-preview-nav">
         <span>WhatsMsg</span>
         <span>Capabilities · Pricing · Portal</span>
@@ -829,6 +842,7 @@ export function renderAdminPlansHtml(nonce: string): string {
       });
 
       /* Festival Theme Manager Controller (CSP-safe) */
+      ${getFestivalCornerArtJs()}
       var FEST_THEMES = ${JSON.stringify(FESTIVAL_THEMES.map((t) => ({ id: t.id, name: t.name, tag: t.tag, desc: t.desc, defaultBanner: t.defaultBanner })))};
       var themeState = { active_theme: 'default', effective_theme: 'default', theme_enabled: true, banner_message: '', scheduled_start: '', scheduled_end: '', schedule_state: 'always', updated_at: 0 };
       var selectedThemeId = 'default';
@@ -892,7 +906,8 @@ export function renderAdminPlansHtml(nonce: string): string {
           var isLive = themeState.active_theme === t.id;
           var isSel = selectedThemeId === t.id;
           return '<div class="ft-card' + (isSel ? ' is-selected' : '') + '" data-swatch-theme="' + esc(t.id) + '">'
-            + '<div class="ft-thumb"><span class="ft-thumb-pill">' + esc(t.name) + '</span>'
+            + '<div class="ft-thumb"><div class="ft-thumb-art" aria-hidden="true">' + buildCornerSvg(t.id) + '</div>'
+            + '<span class="ft-thumb-pill">' + esc(t.name) + '</span>'
             + '<div class="ft-dots"><span class="ft-dot ft-dot-1"></span><span class="ft-dot ft-dot-2"></span><span class="ft-dot ft-dot-3"></span></div>'
             + (isLive ? '<span class="badge ft-thumb-active">Active</span>' : '')
             + '</div>'
@@ -951,6 +966,8 @@ export function renderAdminPlansHtml(nonce: string): string {
         var meta = FEST_THEMES.find(function (x) { return x.id === previewThemeId; }) || FEST_THEMES[0];
         document.getElementById('ftDialogTitle').textContent = 'Hero Preview — ' + meta.name;
         document.documentElement.setAttribute('data-theme', previewThemeId);
+        var ovEl = document.getElementById('ftPreviewOverlay');
+        if (ovEl) ovEl.innerHTML = buildCornerSvg(previewThemeId);
         var bEl = document.getElementById('ftPreviewBanner');
         var msg = document.getElementById('ftBannerInput').value.trim() || meta.defaultBanner || '';
         if (previewThemeId !== 'default' && msg) {
