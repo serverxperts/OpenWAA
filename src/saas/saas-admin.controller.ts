@@ -3,6 +3,7 @@ import { CapabilityAgnostic, RequireRole } from '../modules/auth/decorators/auth
 import { ApiKeyRole } from '../modules/auth/entities/api-key.entity';
 import { SaasPlansService, type SavePlanDto } from './saas-plans.service';
 import { SaasBillingService } from './saas-billing.service';
+import { SaasThemeService, type SaveThemeDto } from './saas-theme.service';
 
 @RequireRole(ApiKeyRole.ADMIN)
 @CapabilityAgnostic()
@@ -11,7 +12,13 @@ export class SaasAdminController {
   constructor(
     private readonly plansService: SaasPlansService,
     private readonly billingService: SaasBillingService,
+    private readonly themeService: SaasThemeService,
   ) {}
+
+  @Post('theme')
+  async manageTheme(@Body() body: SaveThemeDto) {
+    return this.themeService.handleAdminTheme(body || { action: 'get' });
+  }
 
   @Get('catalog')
   getCatalog() {

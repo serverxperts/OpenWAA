@@ -1,3 +1,5 @@
+import { buildFestivalThemesCss } from './festival-themes';
+
 function escAttr(v: string): string {
   return String(v || '').replace(/[&"'<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[c] || c));
 }
@@ -60,6 +62,12 @@ export function renderLandingHtml(nonce: string): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhatsMsg — WhatsApp API &amp; Multi-Device Automation Platform</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <script nonce="${n}">
+    try {
+      var c = JSON.parse(localStorage.getItem('siteThemeCache') || 'null');
+      if (c && c.effective_theme) document.documentElement.setAttribute('data-theme', c.effective_theme);
+    } catch (e) {}
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -133,21 +141,40 @@ export function renderLandingHtml(nonce: string): string {
     .btn-ghost-dark { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.14); color: #f5f5f7; }
     .btn-ghost-dark:hover { background: rgba(255,255,255,0.12); }
 
-    /* Centered Alphenex-style Hero (.hx-hero) */
-    .hx-hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 92svh; padding: clamp(120px, 16vh, 168px) 24px 72px; overflow: hidden; background: linear-gradient(180deg, var(--cream) 0%, var(--cream) 58%, var(--white) 100%); color: var(--text-dark); text-align: center; }
+    /* Centered Alphenex-style Hero (.hx-hero) + Festival Theme Layer */
+    ${buildFestivalThemesCss()}
+    .hx-hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 92svh; padding: clamp(120px, 16vh, 168px) 24px 72px; overflow: hidden; background: var(--fest-hero-bg, linear-gradient(180deg, var(--cream) 0%, var(--cream) 58%, var(--white) 100%)); color: var(--fest-ink, var(--text-dark)); text-align: center; transition: background 0.35s ease, color 0.35s ease; }
+    .fest-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+    .fest-halo { position: absolute; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 68% 58% at 50% 50%, var(--fest-halo, transparent) 0%, transparent 72%); }
+    .fest-corner { position: absolute; pointer-events: none; opacity: 0.92; }
+    .fest-corner--tl { top: 56px; left: 0; width: clamp(120px, 16vw, 220px); }
+    .fest-corner--tr { top: 56px; right: 0; width: clamp(120px, 16vw, 220px); transform: scaleX(-1); }
+    .fest-corner--bl { bottom: 0; left: 0; width: clamp(130px, 18vw, 240px); }
+    .fest-corner--br { bottom: 0; right: 0; width: clamp(130px, 18vw, 240px); transform: scaleX(-1); }
+    .fest-banner { display: none; align-items: center; justify-content: center; gap: 8px; max-width: 680px; margin: 0 auto 16px; padding: 7px 16px; border-radius: 999px; background: var(--fest-banner-bg, rgba(255,247,237,0.94)); color: var(--fest-banner-ink, #9A3412); border: 1px solid var(--fest-banner-line, rgba(234,88,12,0.28)); font-size: 0.84rem; font-weight: 500; line-height: 1.4; }
+    .fest-banner.is-visible { display: inline-flex; }
     .hx-hero-copy { position: relative; z-index: 3; max-width: 980px; }
     .hx-eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; background: var(--white); border: 1px solid var(--border-light); font-size: 0.82rem; font-weight: 500; color: var(--text-muted-light); animation: heroFadeUp 0.6s ease both; }
     .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16); }
-    .hx-title { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: clamp(2.5rem, 5.5vw, 4.75rem); line-height: 1.05; letter-spacing: -0.04em; color: #111418; margin: 20px 0 0; animation: heroFadeUp 0.68s 0.06s ease both; }
-    .hx-accent { color: var(--hx-accent); }
+    .hx-title { font-family: 'Outfit', sans-serif; font-weight: 600; font-size: clamp(2.5rem, 5.5vw, 4.75rem); line-height: 1.05; letter-spacing: -0.04em; color: var(--fest-ink, #111418); margin: 20px 0 0; animation: heroFadeUp 0.68s 0.06s ease both; }
+    .hx-accent { color: var(--fest-accent, var(--hx-accent)); }
     .hx-toggle { position: relative; display: inline-block; width: 1.38em; height: 0.74em; margin: 0 0.12em 0 0.16em; vertical-align: -0.05em; border-radius: 999px; background: #e5e7eb; box-shadow: inset 0 2px 5px rgba(17,20,24,0.18); animation: hxToggleBg 5s ease-in-out infinite; }
     .hx-toggle i { position: absolute; top: 0.09em; left: 0.09em; width: 0.56em; height: 0.56em; border-radius: 50%; background: #ffffff; box-shadow: 0 2px 6px rgba(17,20,24,0.28); animation: hxToggleKnob 5s ease-in-out infinite; }
     @keyframes hxToggleBg { 0%, 40%, 100% { background: #e5e7eb; } 50%, 90% { background: var(--primary); } }
     @keyframes hxToggleKnob { 0%, 40%, 100% { transform: translateX(0); } 50%, 90% { transform: translateX(0.64em); } }
-    .hx-lead { max-width: 580px; margin: 22px auto 0; font-size: clamp(1rem, 1.4vw, 1.15rem); color: var(--text-muted-light); animation: heroFadeUp 0.68s 0.14s ease both; }
+    .hx-lead { max-width: 580px; margin: 22px auto 0; font-size: clamp(1rem, 1.4vw, 1.15rem); color: var(--fest-muted, var(--text-muted-light)); animation: heroFadeUp 0.68s 0.14s ease both; }
     .hx-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 30px; animation: heroFadeUp 0.68s 0.22s ease both; }
     .btn-dark-outline { background: var(--white); border-color: rgba(17,24,39,0.16); color: #111827; }
     .btn-dark-outline:hover { border-color: #111827; background: #f9fafb; }
+    html[data-theme="eid"] .hx-eyebrow,
+    html[data-theme="maha-shivratri"] .hx-eyebrow,
+    html[data-theme="karwa-chauth"] .hx-eyebrow { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.2); color: #f8fafc; }
+    html[data-theme="eid"] .btn-dark-outline,
+    html[data-theme="maha-shivratri"] .btn-dark-outline,
+    html[data-theme="karwa-chauth"] .btn-dark-outline { background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.26); color: #ffffff; }
+    html[data-theme="eid"] .hx-tile,
+    html[data-theme="maha-shivratri"] .hx-tile,
+    html[data-theme="karwa-chauth"] .hx-tile { background: rgba(17,24,39,0.72); border-color: rgba(255,255,255,0.16); color: #fbbf24; }
     .hx-tile { position: absolute; width: 64px; height: 64px; border-radius: 16px; background: var(--white); border: 1px solid rgba(17,24,39,0.08); box-shadow: 0 14px 30px -12px rgba(17,20,24,0.14); display: grid; place-items: center; color: var(--primary); z-index: 2; animation: serviceOrbFloat 6s ease-in-out infinite; }
     .hx-tile svg { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .hx-tile--tl { top: 22%; left: 7%; animation-delay: 0s; }
@@ -172,7 +199,7 @@ export function renderLandingHtml(nonce: string): string {
     .sec-dark { background: var(--notch-ink); color: var(--text-light); padding: 84px 0; }
     .sec-head { max-width: 660px; margin-bottom: 42px; }
     .sec-head.center { margin: 0 auto 44px; text-align: center; }
-    .sec-kicker { font-size: 0.8rem; font-weight: 600; color: var(--primary); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; display: block; }
+    .sec-kicker { font-size: 0.86rem; font-weight: 500; color: var(--primary-dark); margin-bottom: 8px; display: block; }
     .sec-head h2 { font-size: clamp(1.85rem, 3.6vw, 2.75rem); font-weight: 600; line-height: 1.1; margin: 0 0 12px; }
     .sec-head p { margin: 0; font-size: 1rem; opacity: 0.78; }
 
@@ -257,6 +284,7 @@ export function renderLandingHtml(nonce: string): string {
       .site-welcome { display: none; }
       .reveal { opacity: 1; transform: none; }
       .marquee-track { animation: none; }
+      .hx-tile, .fx-float, .hx-toggle, .hx-toggle i { animation: none; }
     }
   </style>
 </head>
@@ -301,6 +329,8 @@ export function renderLandingHtml(nonce: string): string {
 
   <main>
     <section class="hx-hero">
+      <div id="festOverlay" class="fest-overlay" aria-hidden="true"></div>
+      <div class="fest-halo" aria-hidden="true"></div>
       <div class="hx-tile hx-tile--tl" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
       <div class="hx-tile hx-tile--midl" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M12 18h.01"/></svg></div>
       <div class="hx-tile hx-tile--bl" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
@@ -309,6 +339,7 @@ export function renderLandingHtml(nonce: string): string {
       <div class="hx-tile hx-tile--br" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div>
 
       <div class="hx-hero-copy">
+        <div id="festBanner" class="fest-banner" role="status" aria-live="polite"></div>
         <span class="hx-eyebrow"><span class="live-dot"></span>Multi-Device WhatsApp API Platform</span>
         <h1 class="hx-title">
           WhatsApp<span class="hx-toggle" aria-hidden="true"><i></i></span>API Platform<br />
@@ -593,6 +624,76 @@ export function renderLandingHtml(nonce: string): string {
         .catch(function () {
           grid.innerHTML = '<div class="plan-card" style="grid-column:1/-1;text-align:center;color:var(--text-muted-light);">Unable to load pricing right now.</div>';
         });
+
+      function buildCornerSvg(themeId) {
+        if (!themeId || themeId === 'default') return '';
+        var palettes = {
+          diwali: ['#F59E0B', '#EA580C', '#FDE68A'],
+          holi: ['#EC4899', '#F59E0B', '#06B6D4'],
+          eid: ['#FBBF24', '#10B981', '#FDE68A'],
+          'durga-puja': ['#DC2626', '#D97706', '#FEF08A'],
+          'chhath-puja': ['#F97316', '#EAB308', '#FED7AA'],
+          'christmas-new-year': ['#15803D', '#B91C1C', '#FBBF24'],
+          'raksha-bandhan': ['#E11D48', '#F59E0B', '#FECDD3'],
+          'ganesh-chaturthi': ['#EA580C', '#FACC15', '#FED7AA'],
+          janmashtami: ['#1D4ED8', '#F59E0B', '#93C5FD'],
+          'makar-sankranti': ['#0284C7', '#F59E0B', '#EF4444'],
+          gurpurab: ['#D97706', '#F59E0B', '#FDE68A'],
+          onam: ['#D97706', '#15803D', '#FDE047'],
+          'baisakhi-lohri': ['#EA580C', '#EAB308', '#FDE047'],
+          'maha-shivratri': ['#818CF8', '#F59E0B', '#C7D2FE'],
+          'basant-panchami': ['#EAB308', '#CA8A04', '#FEF08A'],
+          'karwa-chauth': ['#F43F5E', '#FBBF24', '#FECDD3']
+        };
+        var p = palettes[themeId] || palettes.diwali;
+        var topGarland = '<svg class="fest-corner fest-corner--tl" viewBox="0 0 220 140" fill="none">'
+          + '<path d="M0 0 Q70 55 150 18 Q185 2 220 0 L220 0 L0 0 Z" fill="' + p[2] + '" opacity="0.22"/>'
+          + '<path d="M0 10 Q68 62 156 18" stroke="' + p[0] + '" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.75"/>'
+          + '<circle cx="38" cy="36" r="10" fill="' + p[0] + '" opacity="0.82"/>'
+          + '<circle cx="82" cy="42" r="8" fill="' + p[1] + '" opacity="0.85"/>'
+          + '<circle cx="124" cy="32" r="9" fill="' + p[0] + '" opacity="0.78"/>'
+          + '<circle cx="164" cy="18" r="6" fill="' + p[1] + '" opacity="0.75"/>'
+          + '</svg>';
+        var bottomGlow = '<svg class="fest-corner fest-corner--bl" viewBox="0 0 240 160" fill="none">'
+          + '<circle cx="44" cy="128" r="68" fill="' + p[0] + '" opacity="0.16"/>'
+          + '<circle cx="105" cy="142" r="42" fill="' + p[1] + '" opacity="0.14"/>'
+          + '<path d="M22 134 C34 118 54 118 66 134 C54 144 34 144 22 134 Z" fill="' + p[1] + '" opacity="0.75"/>'
+          + '<path d="M44 102 C48 111 52 117 44 121 C36 117 40 111 44 102 Z" fill="' + p[0] + '" opacity="0.92"/>'
+          + '</svg>';
+        return topGarland + topGarland.replace('fest-corner--tl', 'fest-corner--tr') + bottomGlow + bottomGlow.replace('fest-corner--bl', 'fest-corner--br');
+      }
+
+      function applyFestivalTheme(cfg) {
+        var eff = (cfg && cfg.effective_theme) ? cfg.effective_theme : 'default';
+        document.documentElement.setAttribute('data-theme', eff);
+        var overlayEl = document.getElementById('festOverlay');
+        if (overlayEl) overlayEl.innerHTML = buildCornerSvg(eff);
+        var bannerEl = document.getElementById('festBanner');
+        if (bannerEl) {
+          var msg = (cfg && cfg.banner_message) ? String(cfg.banner_message).trim() : '';
+          if (eff !== 'default' && msg) {
+            bannerEl.textContent = msg;
+            bannerEl.classList.add('is-visible');
+          } else {
+            bannerEl.textContent = '';
+            bannerEl.classList.remove('is-visible');
+          }
+        }
+      }
+
+      try {
+        var cachedTheme = JSON.parse(localStorage.getItem('siteThemeCache') || 'null');
+        if (cachedTheme) applyFestivalTheme(cachedTheme);
+      } catch (e) {}
+
+      fetch('/api/saas/public/theme')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (cfg) {
+          if (!cfg) return;
+          applyFestivalTheme(cfg);
+          try { localStorage.setItem('siteThemeCache', JSON.stringify(cfg)); } catch (e) {}
+        })
+        .catch(function () {});
     })();
   </script>
 </body>

@@ -1,3 +1,5 @@
+import { FESTIVAL_THEMES, buildFestivalThemesCss } from './festival-themes';
+
 function escAttr(v: string): string {
   return String(v || '').replace(/[&"'<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' }[c] || c));
 }
@@ -65,6 +67,59 @@ export function renderAdminPlansHtml(nonce: string): string {
     table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
     th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .admin-tabs { display: inline-flex; gap: 6px; background: var(--card); border: 1px solid var(--border); padding: 4px; border-radius: 10px; margin-bottom: 18px; }
+    .admin-tab { border: 0; background: transparent; color: var(--muted); padding: 8px 16px; border-radius: 8px; font-weight: 600; font-size: 0.86rem; cursor: pointer; }
+    .admin-tab.is-active { background: var(--inp); color: var(--ink); }
+    .is-hidden { display: none !important; }
+    /* Festival Theme Manager (CSP-safe: zero inline style=) */
+    .ft-status-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+    .ft-status-title { margin: 0; font-size: 1.05rem; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ft-status-meta { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+    .ft-toggle-row { display: inline-flex; align-items: center; gap: 10px; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
+    .ft-toggle-row input { width: 18px; height: 18px; accent-color: var(--brand); cursor: pointer; }
+    .ft-schedule-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+    .ft-schedule-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; align-items: end; }
+    .ft-banner-row { display: flex; gap: 8px; }
+    .ft-actions-row { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .ft-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+    .ft-search { max-width: 300px; }
+    .ft-view-toggle { display: inline-flex; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 4px; }
+    .ft-view-btn { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+    .ft-view-btn.is-active { background: var(--inp); color: var(--ink); }
+    .ft-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+    .ft-grid.is-list { grid-template-columns: 1fr; gap: 8px; }
+    .ft-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; transition: border-color 0.16s ease; }
+    .ft-card.is-selected { border-color: var(--brand); }
+    .ft-grid.is-list .ft-card { flex-direction: row; align-items: center; padding: 10px 14px; }
+    .ft-thumb { height: 76px; border-radius: 9px; padding: 10px; display: flex; align-items: flex-end; justify-content: space-between; border: 1px solid rgba(255,255,255,0.08); background: var(--sw-bg, #232325); }
+    .ft-grid.is-list .ft-thumb { width: 96px; height: 42px; flex-shrink: 0; padding: 6px; }
+    .ft-dots { display: inline-flex; gap: 5px; background: rgba(0,0,0,0.28); padding: 4px 7px; border-radius: 999px; }
+    .ft-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); }
+    .ft-dot-1 { background: var(--sw-1, #fff); }
+    .ft-dot-2 { background: var(--sw-2, #ea580c); }
+    .ft-dot-3 { background: var(--sw-3, #111); }
+    .ft-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .ft-card-name { margin: 0; font-size: 0.96rem; font-weight: 600; }
+    .ft-card-tag { font-size: 0.76rem; color: var(--muted); }
+    .ft-card-desc { margin: 4px 0 0; font-size: 0.8rem; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .ft-grid.is-list .ft-card-desc { display: none; }
+    .ft-card-actions { display: flex; gap: 8px; }
+    .ft-card-actions .btn { padding: 6px 11px; font-size: 0.8rem; }
+    .ft-dialog { width: min(860px, 94vw); border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--ink); padding: 0; overflow: hidden; }
+    .ft-dialog::backdrop { background: rgba(0,0,0,0.72); backdrop-filter: blur(4px); }
+    .ft-dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+    .ft-dialog-title { margin: 0; font-size: 1rem; font-weight: 600; }
+    .ft-preview-stage { position: relative; min-height: 300px; padding: 42px 24px; text-align: center; background: var(--fest-hero-bg, #F5F5F0); color: var(--fest-ink, #111418); overflow: hidden; }
+    .ft-preview-nav { display: flex; justify-content: space-between; align-items: center; max-width: 520px; margin: 0 auto 24px; padding: 8px 16px; border-radius: 999px; background: rgba(8,8,9,0.92); color: #f5f5f7; font-size: 0.82rem; font-weight: 600; position: relative; z-index: 3; }
+    .ft-preview-banner { display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 0.78rem; font-weight: 500; margin-bottom: 12px; background: var(--fest-banner-bg); color: var(--fest-banner-ink); border: 1px solid var(--fest-banner-line); position: relative; z-index: 3; }
+    .ft-preview-h2 { margin: 0 0 8px; font-size: 1.85rem; font-weight: 700; color: var(--fest-ink, #111418); position: relative; z-index: 3; }
+    .ft-preview-accent { color: var(--fest-accent, #EA580C); }
+    .ft-preview-p { margin: 0 auto 18px; max-width: 440px; font-size: 0.88rem; color: var(--fest-muted, #4B5563); position: relative; z-index: 3; }
+    .ft-dialog-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border); }
+    .ft-toast { position: fixed; right: 22px; bottom: 22px; z-index: 90; background: #0f0f10; color: #f5f5f7; border: 1px solid rgba(255,255,255,0.14); padding: 10px 16px; border-radius: 999px; font-size: 0.84rem; font-weight: 600; box-shadow: 0 12px 28px rgba(0,0,0,0.4); }
+    ${buildFestivalThemesCss()}
+    ${FESTIVAL_THEMES.map((t) => `.ft-card[data-swatch-theme="${t.id}"] { --sw-bg: ${t.vars['--fest-hero-bg']}; --sw-1: ${t.swatches[0]}; --sw-2: ${t.swatches[1]}; --sw-3: ${t.swatches[2]}; }`).join('\n    ')}
+    @media (max-width: 960px) { .ft-schedule-grid { grid-template-columns: 1fr; } }
     @media (max-width: 960px) {
       .shell { flex-direction: column; }
       .sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -118,6 +173,11 @@ export function renderAdminPlansHtml(nonce: string): string {
       </div>
 
       <div id="builderApp" style="display:none;">
+        <div class="admin-tabs">
+          <button type="button" id="tabBtnPlans" class="admin-tab is-active">Plans &amp; Billing</button>
+          <button type="button" id="tabBtnThemes" class="admin-tab">Festival Themes</button>
+        </div>
+        <div id="plansTabPanel">
         <div class="grid">
           <section class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
@@ -237,9 +297,81 @@ export function renderAdminPlansHtml(nonce: string): string {
           </table>
           <div id="subsMsg" style="margin-top:10px;font-size:0.86rem;"></div>
         </section>
+        </div>
+
+        <section id="themesTabPanel" class="is-hidden">
+          <div class="ft-status-bar">
+            <div>
+              <h2 class="ft-status-title">
+                <span id="ftLiveName">Default</span>
+                <span id="ftStatusPill" class="badge">Active Live</span>
+              </h2>
+              <div id="ftLiveMeta" class="ft-status-meta">Classic Brand · Last published: —</div>
+            </div>
+            <label class="ft-toggle-row">
+              <input type="checkbox" id="ftEnableToggle" checked />
+              <span>Enable Festive Theme</span>
+            </label>
+          </div>
+
+          <div class="ft-schedule-card">
+            <div class="ft-schedule-grid">
+              <div>
+                <label for="ftBannerInput">Festive Banner Message (Optional, max 140 chars)</label>
+                <div class="ft-banner-row">
+                  <input id="ftBannerInput" type="text" maxlength="140" placeholder="Optional announcement shown on hero..." />
+                  <button type="button" id="ftUseSampleBtn" class="btn btn-outline">Use sample</button>
+                </div>
+              </div>
+              <div>
+                <label for="ftStartInput">Scheduled Start (IST, optional)</label>
+                <input id="ftStartInput" type="date" />
+              </div>
+              <div>
+                <label for="ftEndInput">Scheduled End (IST, optional)</label>
+                <input id="ftEndInput" type="date" />
+              </div>
+            </div>
+            <div class="ft-actions-row">
+              <button type="button" id="ftPreviewSelectedBtn" class="btn btn-outline">Preview Selected Hero</button>
+              <button type="button" id="ftPublishBtn" class="btn btn-primary">Save &amp; Publish Live</button>
+            </div>
+          </div>
+
+          <div class="ft-toolbar">
+            <input id="ftSearchInput" type="search" class="ft-search" placeholder="Search 17 festival themes..." />
+            <div class="ft-view-toggle">
+              <button type="button" id="ftGridViewBtn" class="ft-view-btn is-active">Grid</button>
+              <button type="button" id="ftListViewBtn" class="ft-view-btn">List</button>
+            </div>
+          </div>
+
+          <div id="ftThemesGrid" class="ft-grid"></div>
+        </section>
       </div>
     </main>
   </div>
+
+  <dialog id="themePreviewDialog" class="ft-dialog">
+    <div class="ft-dialog-head">
+      <h3 id="ftDialogTitle" class="ft-dialog-title">Hero Preview</h3>
+      <button type="button" id="ftDialogCloseBtn" class="btn btn-outline">Close</button>
+    </div>
+    <div id="ftPreviewStage" class="ft-preview-stage">
+      <div class="ft-preview-nav">
+        <span>WhatsMsg</span>
+        <span>Capabilities · Pricing · Portal</span>
+      </div>
+      <div id="ftPreviewBanner" class="ft-preview-banner is-hidden"></div>
+      <h2 class="ft-preview-h2">WhatsApp API Platform <span class="ft-preview-accent">Built to Scale</span></h2>
+      <p class="ft-preview-p">Preview of your live landing hero with the selected festival theme palette and banner message.</p>
+    </div>
+    <div class="ft-dialog-foot">
+      <button type="button" id="ftDialogSelectBtn" class="btn btn-outline">Select Theme</button>
+      <button type="button" id="ftDialogPublishBtn" class="btn btn-primary">Save &amp; Publish Live</button>
+    </div>
+  </dialog>
+  <div id="themeToast" class="ft-toast is-hidden">Festival theme published live</div>
 
   <script nonce="${n}">
     (function () {
@@ -499,24 +631,29 @@ export function renderAdminPlansHtml(nonce: string): string {
           listEl.appendChild(row);
         });
 
-        const sData = await sRes.json();
-        const subs = sData.subscriptions || [];
-        const publishedPlans = plans.filter(function (p) {
-          return Boolean(p.publishedVersion || p.currentPublishedVersionId);
-        });
-        document.getElementById('subsBody').innerHTML = subs.length
-          ? subs.map(function (s) {
-              const curPlanId = s.plan ? s.plan.id : '';
-              const optionsHtml = publishedPlans.length
-                ? publishedPlans.map(function (p) {
-                    const sel = p.id === curPlanId ? ' selected' : '';
-                    const price = p.publishedVersion ? ' (INR ' + p.publishedVersion.priceInr + '/' + p.billingPeriod + ')' : '';
-                    return '<option value="' + esc(p.id) + '"' + sel + '>' + esc(p.name + price) + '</option>';
-                  }).join('')
-                : '<option value="">No published plans</option>';
-              return '<tr><td>' + esc(s.workspace ? s.workspace.name : '-') + '</td><td>' + esc(s.customer ? s.customer.email : '-') + '</td><td>' + esc(s.plan ? s.plan.name : '-') + '</td><td>v' + esc(s.planVersion ? s.planVersion.versionNumber : '-') + '</td><td><span class="badge">' + esc(s.status) + '</span></td><td>' + (s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '-') + '</td><td><div style="display:flex;gap:6px;align-items:center;"><select class="sub-plan-select" data-sub-id="' + esc(s.subscriptionId) + '" data-cur-plan="' + esc(curPlanId) + '" style="min-width:170px;padding:6px 8px;font-size:0.82rem;">' + optionsHtml + '</select><button type="button" class="btn btn-secondary btn-sm sub-plan-save" data-sub-id="' + esc(s.subscriptionId) + '">Change</button></div></td></tr>';
-            }).join('')
-          : '<tr><td colspan="7" style="color:var(--muted);">No customer subscriptions yet.</td></tr>';
+        if (!sRes.ok) {
+          document.getElementById('subsBody').innerHTML = '<tr><td colspan="7" style="color:#fca5a5;">Failed to load customer subscriptions.</td></tr>';
+        } else {
+          const sData = await sRes.json().catch(function () { return {}; });
+          const subs = sData.subscriptions || [];
+          const publishedPlans = items.filter(function (it) {
+            return Boolean(it.publishedVersion || (it.plan && it.plan.currentPublishedVersionId));
+          });
+          document.getElementById('subsBody').innerHTML = subs.length
+            ? subs.map(function (s) {
+                const curPlanId = s.plan ? s.plan.id : '';
+                const optionsHtml = publishedPlans.length
+                  ? publishedPlans.map(function (it) {
+                      const pl = it.plan || {};
+                      const sel = pl.id === curPlanId ? ' selected' : '';
+                      const price = it.publishedVersion ? ' (INR ' + it.publishedVersion.priceInr + '/' + pl.billingPeriod + ')' : '';
+                      return '<option value="' + esc(pl.id) + '"' + sel + '>' + esc((pl.name || '') + price) + '</option>';
+                    }).join('')
+                  : '<option value="">No published plans</option>';
+                return '<tr><td>' + esc(s.workspace ? s.workspace.name : '-') + '</td><td>' + esc(s.customer ? s.customer.email : '-') + '</td><td>' + esc(s.plan ? s.plan.name : '-') + '</td><td>v' + esc(s.planVersion ? s.planVersion.versionNumber : '-') + '</td><td><span class="badge">' + esc(s.status) + '</span></td><td>' + (s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '-') + '</td><td><div style="display:flex;gap:6px;align-items:center;"><select class="sub-plan-select" data-sub-id="' + esc(s.subscriptionId) + '" data-cur-plan="' + esc(curPlanId) + '" style="min-width:170px;padding:6px 8px;font-size:0.82rem;">' + optionsHtml + '</select><button type="button" class="btn btn-outline sub-plan-save" data-sub-id="' + esc(s.subscriptionId) + '">Change</button></div></td></tr>';
+              }).join('')
+            : '<tr><td colspan="7" style="color:var(--muted);">No customer subscriptions yet.</td></tr>';
+        }
 
         document.querySelectorAll('.sub-plan-save').forEach(function (btn) {
           btn.addEventListener('click', async function () {
@@ -684,6 +821,183 @@ export function renderAdminPlansHtml(nonce: string): string {
       document.getElementById('btnAdminLogout').addEventListener('click', function () {
         sessionStorage.removeItem(KEY);
         loadAll();
+      });
+
+      /* Festival Theme Manager Controller (CSP-safe) */
+      var FEST_THEMES = ${JSON.stringify(FESTIVAL_THEMES.map((t) => ({ id: t.id, name: t.name, tag: t.tag, desc: t.desc, defaultBanner: t.defaultBanner })))};
+      var themeState = { active_theme: 'default', effective_theme: 'default', theme_enabled: true, banner_message: '', scheduled_start: '', scheduled_end: '', schedule_state: 'always', updated_at: 0 };
+      var selectedThemeId = 'default';
+      var previewThemeId = 'default';
+      var ftListMode = false;
+
+      var tabBtnPlans = document.getElementById('tabBtnPlans');
+      var tabBtnThemes = document.getElementById('tabBtnThemes');
+      var plansTabPanel = document.getElementById('plansTabPanel');
+      var themesTabPanel = document.getElementById('themesTabPanel');
+
+      function switchAdminTab(which) {
+        var isThemes = which === 'themes';
+        tabBtnPlans.classList.toggle('is-active', !isThemes);
+        tabBtnThemes.classList.toggle('is-active', isThemes);
+        plansTabPanel.classList.toggle('is-hidden', isThemes);
+        themesTabPanel.classList.toggle('is-hidden', !isThemes);
+        if (isThemes) loadThemeSettings();
+      }
+      tabBtnPlans.addEventListener('click', function () { switchAdminTab('plans'); });
+      tabBtnThemes.addEventListener('click', function () { switchAdminTab('themes'); });
+
+      function showThemeToast(msg) {
+        var t = document.getElementById('themeToast');
+        t.textContent = msg || 'Festival theme published live';
+        t.classList.remove('is-hidden');
+        setTimeout(function () { t.classList.add('is-hidden'); }, 2600);
+      }
+
+      function formatStatusLabel(st) {
+        if (st === 'paused') return 'Paused (Showing Default)';
+        if (st === 'upcoming') return 'Scheduled (upcoming)';
+        if (st === 'ended') return 'Scheduled (ended)';
+        if (st === 'scheduled') return 'Scheduled Live';
+        return 'Active Live';
+      }
+
+      function renderThemeStatus() {
+        var meta = FEST_THEMES.find(function (x) { return x.id === themeState.active_theme; }) || FEST_THEMES[0];
+        document.getElementById('ftLiveName').textContent = meta.name;
+        var pill = document.getElementById('ftStatusPill');
+        pill.textContent = formatStatusLabel(themeState.schedule_state);
+        pill.className = 'badge' + (themeState.schedule_state === 'paused' || themeState.schedule_state === 'ended' ? ' badge-warn' : '');
+        var ts = themeState.updated_at ? new Date(themeState.updated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : '—';
+        document.getElementById('ftLiveMeta').textContent = meta.tag + ' · Last published: ' + ts;
+        document.getElementById('ftEnableToggle').checked = Boolean(themeState.theme_enabled);
+        document.getElementById('ftBannerInput').value = themeState.banner_message || '';
+        document.getElementById('ftStartInput').value = themeState.scheduled_start || '';
+        document.getElementById('ftEndInput').value = themeState.scheduled_end || '';
+      }
+
+      function renderThemeCards() {
+        var q = (document.getElementById('ftSearchInput').value || '').trim().toLowerCase();
+        var gridEl = document.getElementById('ftThemesGrid');
+        gridEl.classList.toggle('is-list', ftListMode);
+        var filtered = FEST_THEMES.filter(function (t) {
+          if (!q) return true;
+          return t.name.toLowerCase().includes(q) || t.tag.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q);
+        });
+        gridEl.innerHTML = filtered.map(function (t) {
+          var isLive = themeState.active_theme === t.id;
+          var isSel = selectedThemeId === t.id;
+          return '<div class="ft-card' + (isSel ? ' is-selected' : '') + '" data-swatch-theme="' + esc(t.id) + '">'
+            + '<div class="ft-thumb"><div class="ft-dots"><span class="ft-dot ft-dot-1"></span><span class="ft-dot ft-dot-2"></span><span class="ft-dot ft-dot-3"></span></div>'
+            + (isLive ? '<span class="badge">Active</span>' : '')
+            + '</div>'
+            + '<div class="ft-card-body">'
+            + '<div class="ft-card-head"><h4 class="ft-card-name">' + esc(t.name) + '</h4><span class="ft-card-tag">' + esc(t.tag) + '</span></div>'
+            + '<p class="ft-card-desc">' + esc(t.desc) + '</p>'
+            + '</div>'
+            + '<div class="ft-card-actions">'
+            + '<button type="button" class="btn ' + (isSel ? 'btn-primary' : 'btn-outline') + '" data-ft-select="' + esc(t.id) + '">' + (isSel ? 'Selected ✓' : 'Select') + '</button>'
+            + '<button type="button" class="btn btn-outline" data-ft-preview="' + esc(t.id) + '">Preview</button>'
+            + '</div>'
+            + '</div>';
+        }).join('');
+      }
+
+      async function loadThemeSettings() {
+        var res = await api('/api/saas/admin/theme', { method: 'POST', body: JSON.stringify({ action: 'get' }) });
+        if (!res.ok) return;
+        themeState = await res.json();
+        selectedThemeId = themeState.active_theme || 'default';
+        renderThemeStatus();
+        renderThemeCards();
+      }
+
+      async function saveThemeSettings(overrideEnabled) {
+        var payload = {
+          action: 'save',
+          active_theme: selectedThemeId,
+          theme_enabled: overrideEnabled !== undefined ? overrideEnabled : document.getElementById('ftEnableToggle').checked,
+          banner_message: document.getElementById('ftBannerInput').value.trim().slice(0, 140),
+          scheduled_start: document.getElementById('ftStartInput').value || '',
+          scheduled_end: document.getElementById('ftEndInput').value || ''
+        };
+        var res = await api('/api/saas/admin/theme', { method: 'POST', body: JSON.stringify(payload) });
+        var d = await res.json().catch(function () { return {}; });
+        if (!res.ok) { showThemeToast(d.message || 'Save failed'); return; }
+        themeState = d;
+        selectedThemeId = d.active_theme;
+        renderThemeStatus();
+        renderThemeCards();
+        showThemeToast('Festival theme published live');
+      }
+
+      var dialogEl = document.getElementById('themePreviewDialog');
+      function openThemePreview(themeId) {
+        previewThemeId = themeId || selectedThemeId || 'default';
+        var meta = FEST_THEMES.find(function (x) { return x.id === previewThemeId; }) || FEST_THEMES[0];
+        document.getElementById('ftDialogTitle').textContent = 'Hero Preview — ' + meta.name;
+        document.documentElement.setAttribute('data-theme', previewThemeId);
+        var bEl = document.getElementById('ftPreviewBanner');
+        var msg = document.getElementById('ftBannerInput').value.trim() || meta.defaultBanner || '';
+        if (previewThemeId !== 'default' && msg) {
+          bEl.textContent = msg;
+          bEl.classList.remove('is-hidden');
+        } else {
+          bEl.textContent = '';
+          bEl.classList.add('is-hidden');
+        }
+        if (typeof dialogEl.showModal === 'function') dialogEl.showModal();
+      }
+
+      dialogEl.addEventListener('close', function () {
+        document.documentElement.removeAttribute('data-theme');
+      });
+      dialogEl.addEventListener('click', function (ev) {
+        if (ev.target === dialogEl) dialogEl.close();
+      });
+      document.getElementById('ftDialogCloseBtn').addEventListener('click', function () { dialogEl.close(); });
+      document.getElementById('ftDialogSelectBtn').addEventListener('click', function () {
+        selectedThemeId = previewThemeId;
+        renderThemeCards();
+        dialogEl.close();
+      });
+      document.getElementById('ftDialogPublishBtn').addEventListener('click', async function () {
+        selectedThemeId = previewThemeId;
+        await saveThemeSettings();
+        dialogEl.close();
+      });
+
+      document.getElementById('ftThemesGrid').addEventListener('click', function (ev) {
+        var selBtn = ev.target.closest('button[data-ft-select]');
+        if (selBtn) {
+          selectedThemeId = selBtn.getAttribute('data-ft-select');
+          renderThemeCards();
+          return;
+        }
+        var prevBtn = ev.target.closest('button[data-ft-preview]');
+        if (prevBtn) openThemePreview(prevBtn.getAttribute('data-ft-preview'));
+      });
+
+      document.getElementById('ftEnableToggle').addEventListener('change', function (ev) {
+        saveThemeSettings(ev.target.checked);
+      });
+      document.getElementById('ftUseSampleBtn').addEventListener('click', function () {
+        var meta = FEST_THEMES.find(function (x) { return x.id === selectedThemeId; }) || FEST_THEMES[0];
+        document.getElementById('ftBannerInput').value = meta.defaultBanner || 'Special festive offers live on WhatsMsg.';
+      });
+      document.getElementById('ftPreviewSelectedBtn').addEventListener('click', function () { openThemePreview(selectedThemeId); });
+      document.getElementById('ftPublishBtn').addEventListener('click', function () { saveThemeSettings(); });
+      document.getElementById('ftSearchInput').addEventListener('input', renderThemeCards);
+      document.getElementById('ftGridViewBtn').addEventListener('click', function () {
+        ftListMode = false;
+        this.classList.add('is-active');
+        document.getElementById('ftListViewBtn').classList.remove('is-active');
+        renderThemeCards();
+      });
+      document.getElementById('ftListViewBtn').addEventListener('click', function () {
+        ftListMode = true;
+        this.classList.add('is-active');
+        document.getElementById('ftGridViewBtn').classList.remove('is-active');
+        renderThemeCards();
       });
 
       loadAll();

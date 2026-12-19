@@ -4,6 +4,7 @@ import { Public } from '../modules/auth/decorators/auth.decorators';
 import { SaasAuthService } from './saas-auth.service';
 import { SaasEnforcementService } from './saas-enforcement.service';
 import { SaasBillingService } from './saas-billing.service';
+import { SaasThemeService } from './saas-theme.service';
 
 export const SAAS_COOKIE_NAME = 'whatsmsg_saas_token';
 
@@ -30,7 +31,15 @@ export class SaasPublicController {
     private readonly saasAuth: SaasAuthService,
     private readonly enforcement: SaasEnforcementService,
     private readonly billing: SaasBillingService,
+    private readonly themeService: SaasThemeService,
   ) {}
+
+  @Public()
+  @Get('public/theme')
+  async getPublicTheme(@Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    return this.themeService.getPublicTheme();
+  }
 
   @Public()
   @Get('public/plans')
